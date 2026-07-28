@@ -15,7 +15,6 @@ import { useComposerDraftStore, type DraftId } from "../composerDraftStore";
 import {
   useProject,
   useThread,
-  useThreadShell,
   useThreadShellsForProjectRefs,
 } from "../state/entities";
 import { useIsMobile } from "../hooks/useMediaQuery";
@@ -239,15 +238,10 @@ export const BranchToolbar = memo(function BranchToolbar({
     () => scopeThreadRef(environmentId, threadId),
     [environmentId, threadId],
   );
-  // On draft routes `threadId` is the client-minted id of a thread that does
-  // not exist server-side yet; subscribing detail for it would race thread
-  // creation. Mount the detail subscription only once the shell knows the
-  // thread.
-  const threadShell = useThreadShell(threadRef);
-  const serverThread = useThread(threadShell === null ? null : threadRef);
   const draftThread = useComposerDraftStore((store) =>
     draftId ? store.getDraftSession(draftId) : store.getDraftThreadByRef(threadRef),
   );
+  const serverThread = useThread(threadRef, { waitForShell: draftThread !== null });
   const setDraftThreadContext = useComposerDraftStore((store) => store.setDraftThreadContext);
   const activeProjectRef = serverThread
     ? scopeProjectRef(serverThread.environmentId, serverThread.projectId)
@@ -331,7 +325,7 @@ export const BranchToolbar = memo(function BranchToolbar({
           onUsePreviousWorktree={onUsePreviousWorktree}
         />
       ) : (
-        <div className="flex min-w-0 shrink-0 items-center gap-1">
+        <div className="flex min-w-0 flex-1 items-center gap-1">
           {showEnvironmentIndicator && availableEnvironments && (
             <>
               <BranchToolbarEnvironmentSelector

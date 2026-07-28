@@ -30,6 +30,7 @@ const clientSettings: ClientSettings = {
   confirmThreadDelete: false,
   dismissedProviderUpdateNotificationKeys: [],
   diffIgnoreWhitespace: true,
+  environmentIdentificationMode: "artwork",
   favorites: [],
   glassOpacity: 80,
   providerModelPreferences: {},
@@ -44,6 +45,7 @@ const clientSettings: ClientSettings = {
   sidebarUsageDrivers: [...DEFAULT_SIDEBAR_USAGE_DRIVERS],
   sidebarUsageDisplayMode: "used",
   sidebarV2Enabled: false,
+  sidebarV2ConfiguredByUser: false,
   timestampFormat: "24-hour",
   wordWrap: true,
 };
