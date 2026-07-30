@@ -30,17 +30,9 @@ import * as MobileStorage from "../persistence/mobile-storage";
 import { appAtomRegistry } from "../state/atom-registry";
 import { clearThreadOutboxEnvironment } from "../state/thread-outbox";
 import { clearComposerDraftsEnvironment } from "../state/use-composer-drafts";
+import { mobileApplicationActiveWakeup } from "./app-state-wakeups";
 import { connectionStorageLayer } from "./storage";
 
-/**
- * Only treat a hard link-down as offline.
- *
- * `isInternetReachable === false` is intentionally ignored: Expo/iOS often
- * report that for Tailscale/VPN mesh paths (CGNAT peers, brief captive checks,
- * or "no general internet" while the tailnet is fine). Marking those offline
- * tears down the session and waits forever for a network-change event that may
- * never come.
- */
 function networkStatus(state: Network.NetworkState): "unknown" | "offline" | "online" {
   if (state.isConnected === false) {
     return "offline";
@@ -51,94 +43,63 @@ function networkStatus(state: Network.NetworkState): "unknown" | "offline" | "on
   return "unknown";
 }
 
-/**
- * The active link type (wifi/cellular/…). A foreground wifi->cellular handoff
- * keeps `networkStatus` at "online" but silently kills the live socket, so the
- * supervisor watches this separately to force a health probe on the switch.
- */
-function networkInterfaceType(state: Network.NetworkState): string | undefined {
-  return state.type === undefined ? undefined : String(state.type);
-}
-
-const readNetworkStatus = Effect.tryPromise({
-  try: () => Network.getNetworkStateAsync(),
-  catch: () => undefined,
-}).pipe(
-  Effect.match({
-    onFailure: () => "unknown" as const,
-    onSuccess: networkStatus,
-  }),
-);
-
-/**
- * After this long in the background, force a full reconnect on foreground.
- * Tailscale/VPN sockets routinely look half-open after phone sleep; a short
- * probe then stacks 5–15s timeouts. 15s covers real suspend without thrashing
- * on Control Center / brief inactive flickers.
- */
-const FOREGROUND_FORCE_RECONNECT_AFTER_MS = 15_000;
-
 const connectivityLayer = Connectivity.layer({
-  status: readNetworkStatus,
+  status: Effect.tryPromise({
+    try: () => Network.getNetworkStateAsync(),
+    catch: () => undefined,
+  }).pipe(
+    Effect.match({
+      onFailure: () => "unknown" as const,
+      onSuccess: networkStatus,
+    }),
+  ),
   changes: Stream.callback((queue) =>
     Effect.acquireRelease(
-      Effect.sync(() =>
-        Network.addNetworkStateListener((state) => {
+      Effect.sync(() => {
+        let active = true;
+        const networkSubscription = Network.addNetworkStateListener((state) => {
           Queue.offerUnsafe(queue, networkStatus(state));
-        }),
-      ),
-      (subscription) => Effect.sync(() => subscription.remove()),
+        });
+        const appStateSubscription = AppState.addEventListener("change", (state) => {
+          if (state !== "active") {
+            return;
+          }
+          void Network.getNetworkStateAsync()
+            .then((current) => {
+              if (active) {
+                Queue.offerUnsafe(queue, networkStatus(current));
+              }
+            })
+            .catch(() => undefined);
+        });
+        return {
+          close: () => {
+            active = false;
+            networkSubscription.remove();
+            appStateSubscription.remove();
+          },
+        };
+      }),
+      ({ close }) => Effect.sync(close),
     ).pipe(Effect.asVoid),
-  ),
-  // Emit an initial snapshot so the supervisor's `Stream.changes`/`drop(1)`
-  // establishes a baseline and only reacts to genuine interface switches.
-  interfaceChanges: Stream.concat(
-    Stream.fromEffect(
-      Effect.tryPromise({
-        try: () => Network.getNetworkStateAsync(),
-        catch: () => undefined,
-      }).pipe(
-        Effect.match({
-          onFailure: () => undefined,
-          onSuccess: networkInterfaceType,
-        }),
-      ),
-    ),
-    Stream.callback<string | undefined>((queue) =>
-      Effect.acquireRelease(
-        Effect.sync(() =>
-          Network.addNetworkStateListener((state) => {
-            Queue.offerUnsafe(queue, networkInterfaceType(state));
-          }),
-        ),
-        (subscription) => Effect.sync(() => subscription.remove()),
-      ).pipe(Effect.asVoid),
-    ),
   ),
 });
 
 const wakeupsLayer = Wakeups.layer({
   changes: Stream.merge(
-    Stream.callback<"application-active" | "application-resume">((queue) =>
+    Stream.callback<"application-active-probe" | "application-active-reconnect">((queue) =>
       Effect.acquireRelease(
         Effect.sync(() => {
-          let backgroundedAtMs: number | null = null;
+          let backgroundedAtMs = AppState.currentState === "background" ? Date.now() : null;
           return AppState.addEventListener("change", (state) => {
-            if (state === "background" || state === "inactive") {
-              backgroundedAtMs ??= Date.now();
+            if (state === "background") {
+              backgroundedAtMs = Date.now();
               return;
             }
-            if (state !== "active") {
-              return;
+            if (state === "active") {
+              Queue.offerUnsafe(queue, mobileApplicationActiveWakeup(backgroundedAtMs, Date.now()));
+              backgroundedAtMs = null;
             }
-            const backgroundedForMs = backgroundedAtMs === null ? 0 : Date.now() - backgroundedAtMs;
-            backgroundedAtMs = null;
-            Queue.offerUnsafe(
-              queue,
-              backgroundedForMs >= FOREGROUND_FORCE_RECONNECT_AFTER_MS
-                ? "application-resume"
-                : "application-active",
-            );
           });
         }),
         (subscription) => Effect.sync(() => subscription.remove()),
