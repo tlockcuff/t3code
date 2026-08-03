@@ -30,6 +30,7 @@ import {
   FolderPlusIcon,
   GitBranchIcon,
   EllipsisIcon,
+  Globe2Icon,
   MessageSquareIcon,
   PlusIcon,
   SearchIcon,
@@ -138,6 +139,9 @@ import {
   terminalStatusFromRunningIds,
   type TerminalStatusIndicator,
 } from "./ThreadStatusIndicators";
+import { useThreadDiscoveredPorts } from "../portDiscoveryState";
+import { openDiscoveredPort } from "./preview/openDiscoveredPort";
+import { previewEnvironment } from "../state/preview";
 import {
   resolveSnoozePresets,
   snoozeWakeDescription,
@@ -463,6 +467,38 @@ const SidebarV2Row = memo(function SidebarV2Row(props: {
   });
   const terminalStatus = terminalStatusFromRunningIds(runningTerminalIds);
   const terminalProcessCount = runningTerminalIds.length;
+  const discoveredPorts = useThreadDiscoveredPorts({
+    environmentId: thread.environmentId,
+    threadId: thread.id,
+  });
+  const openPreview = useAtomCommand(previewEnvironment.open, {
+    reportFailure: false,
+  });
+  const handleOpenDiscoveredPort = useCallback(
+    (event: ReactMouseEvent<HTMLButtonElement>) => {
+      const port = discoveredPorts[0];
+      if (!port) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onThreadActivate(threadRef);
+      void (async () => {
+        const result = await openDiscoveredPort({ threadRef, port, openPreview });
+        if (result._tag === "Success" || isAtomCommandInterrupted(result)) {
+          return;
+        }
+        const error = squashAtomCommandFailure(result);
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: "Unable to open preview",
+            description:
+              error instanceof Error ? error.message : "The preview could not be opened.",
+          }),
+        );
+      })();
+    },
+    [discoveredPorts, onThreadActivate, openPreview, threadRef],
+  );
 
   // Same semantics as v1 (never-visited counts as read): flipping the beta
   // flag must not light up every historical thread as unread.
@@ -788,6 +824,33 @@ const SidebarV2Row = memo(function SidebarV2Row(props: {
     </span>
   ) : null;
 
+  // Active web (discovered port) + terminal process icons — same signals as
+  // sidebar v1. Nested outside the row's details tooltip content so they stay
+  // clickable/visible; use title/aria-label instead of nested tooltips.
+  // Terminal activity is rendered separately by `terminalStatusIcon`, so this
+  // only covers the discovered-port affordance.
+  const activityIndicators =
+    discoveredPorts.length > 0 ? (
+      <span
+        className="inline-flex shrink-0 items-center gap-1"
+        data-testid={`thread-activity-${thread.id}`}
+      >
+        <button
+          type="button"
+          aria-label={`Open localhost:${discoveredPorts[0]?.port ?? ""}`}
+          title={
+            discoveredPorts.length > 1
+              ? `Open localhost:${discoveredPorts[0]?.port} (+${discoveredPorts.length - 1})`
+              : `Open localhost:${discoveredPorts[0]?.port}`
+          }
+          className="inline-flex cursor-pointer items-center justify-center text-emerald-600 outline-hidden focus-visible:ring-1 focus-visible:ring-ring dark:text-emerald-400"
+          onClick={handleOpenDiscoveredPort}
+        >
+          <Globe2Icon className="size-3.5" />
+        </button>
+      </span>
+    ) : null;
+
   if (variant === "slim") {
     return (
       <li
@@ -837,6 +900,7 @@ const SidebarV2Row = memo(function SidebarV2Row(props: {
               remain visible AND clickable while the row is hovered. Only
               the time/jump label yields to the settle affordance. */}
             {prBadge}
+            {activityIndicators}
             <span className="relative ml-auto flex h-6 min-w-8 shrink-0 items-center justify-end">
               <span className="inline-flex justify-end tabular-nums text-muted-foreground/55 transition-opacity group-hover/v2-row:opacity-0">
                 {variantAction === "unsnooze" && props.snoozeWakeLabelText !== null ? (
@@ -1043,24 +1107,24 @@ const SidebarV2Row = memo(function SidebarV2Row(props: {
                   <span className="text-red-600 dark:text-red-400">−{diff.deletions}</span>
                 </span>
               ) : null}
-              <span
-                aria-hidden
-                className="pointer-events-none ml-auto inline-flex shrink-0 items-center gap-1"
-              >
-                {isRemote ? (
-                  <span className="inline-flex shrink-0 items-center text-sidebar-muted-foreground/70">
-                    <ServerIcon aria-hidden className="size-3.5" />
-                  </span>
-                ) : null}
-                {driverKind ? (
-                  <span className="inline-flex shrink-0 items-center opacity-60">
-                    <ProviderInstanceIcon
-                      driverKind={driverKind}
-                      displayName={thread.session?.providerName ?? modelInstanceId}
-                      iconClassName="size-3.5"
-                    />
-                  </span>
-                ) : null}
+              <span className="ml-auto inline-flex shrink-0 items-center gap-1">
+                {activityIndicators}
+                <span aria-hidden className="pointer-events-none inline-flex items-center gap-1">
+                  {isRemote ? (
+                    <span className="inline-flex shrink-0 items-center text-sidebar-muted-foreground/70">
+                      <ServerIcon aria-hidden className="size-3.5" />
+                    </span>
+                  ) : null}
+                  {driverKind ? (
+                    <span className="inline-flex shrink-0 items-center opacity-60">
+                      <ProviderInstanceIcon
+                        driverKind={driverKind}
+                        displayName={thread.session?.providerName ?? modelInstanceId}
+                        iconClassName="size-3.5"
+                      />
+                    </span>
+                  ) : null}
+                </span>
               </span>
             </div>
           </div>

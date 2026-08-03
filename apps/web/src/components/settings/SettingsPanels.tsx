@@ -626,7 +626,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       ...(settings.confirmThreadDelete !== DEFAULT_UNIFIED_SETTINGS.confirmThreadDelete
         ? ["Delete confirmation"]
         : []),
-      ...(!equal.equals(
+      ...(!Equal.equals(
         settings.sidebarUsageDrivers,
         DEFAULT_UNIFIED_SETTINGS.sidebarUsageDrivers,
       ) || settings.sidebarUsageDisplayMode !== DEFAULT_UNIFIED_SETTINGS.sidebarUsageDisplayMode
