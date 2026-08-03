@@ -33,6 +33,7 @@ import {
   OrchestrationGetSnapshotError,
   OrchestrationImportSessionError,
   ProviderDriverKind,
+  OrchestrationSearchThreadsError,
   OrchestrationGetTurnDiffError,
   ORCHESTRATION_WS_METHODS,
   OrchestrationRpcSchemas,
@@ -42,6 +43,7 @@ import {
   type ProjectFileOperation,
   ProjectListEntriesError,
   ProjectReadFileError,
+  ProjectSearchContentsError,
   ProjectSearchEntriesError,
   ProjectWriteFileError,
   RelayClientInstallFailedError,
@@ -49,6 +51,8 @@ import {
   OrchestrationReplayEventsError,
   snapshotEpochsConflict,
   SNAPSHOT_EPOCH_WILDCARD,
+  type ServerSelfUpdateError,
+  type ServerSelfUpdateProgressEvent,
   type FilesystemBrowseFailure,
   FilesystemBrowseError,
   AssetWorkspaceContextNotFoundError,
@@ -321,6 +325,13 @@ const PROVIDER_STATUS_DEBOUNCE_MS = 200;
 // past this gap a single O(active-threads) snapshot is cheaper and bounded.
 // Matches the event store's default page size (DEFAULT_READ_FROM_SEQUENCE_LIMIT).
 const SHELL_RESUME_MAX_GAP = 1_000;
+
+// Same bound for thread resume. The replay reads the *global* event range and
+// filters per-thread afterwards, so a stale cursor far behind the head would
+// otherwise decode every intervening event's payload — reconnects with cursors
+// hundreds of thousands of events behind have OOM-killed servers on large
+// databases. Past this gap the client is reset with a fresh thread snapshot.
+const THREAD_RESUME_MAX_GAP = 1_000;
 
 function toAuthAccessStreamEvent(
   change: PairingGrantStore.BootstrapCredentialChange | SessionStore.SessionCredentialChange,
@@ -604,13 +615,6 @@ const makeWsRpcLayer = (
 
       const enrichOrchestrationEvents = (events: ReadonlyArray<OrchestrationEvent>) =>
         Effect.forEach(events, enrichProjectEvent, { concurrency: 4 });
-
-      // A client resuming after a long gap can have thousands of events past its
-      // cursor (per-token streaming deltas included). Replaying that tail frame by
-      // frame is slower and larger than just re-sending a fresh snapshot, which
-      // clients already know how to apply (kind:"snapshot"). Above this many
-      // catch-up events we fall back to a snapshot frame instead of replaying.
-      const CATCH_UP_REPLAY_THRESHOLD = 2000;
 
       const toShellStreamEvent = (
         event: OrchestrationEvent,
@@ -1224,6 +1228,20 @@ const makeWsRpcLayer = (
             ),
             { "rpc.aggregate": "orchestration" },
           ),
+        [ORCHESTRATION_WS_METHODS.searchThreads]: (input) =>
+          observeRpcEffect(
+            ORCHESTRATION_WS_METHODS.searchThreads,
+            projectionSnapshotQuery.searchThreads(input).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new OrchestrationSearchThreadsError({
+                    message: "Failed to search threads",
+                    cause,
+                  }),
+              ),
+            ),
+            { "rpc.aggregate": "orchestration" },
+          ),
         [ORCHESTRATION_WS_METHODS.subscribeShell]: (input) =>
           observeRpcStreamEffect(
             ORCHESTRATION_WS_METHODS.subscribeShell,
@@ -1639,14 +1657,11 @@ const makeWsRpcLayer = (
               // When the client already loaded the snapshot over HTTP it passes
               // that snapshot's sequence, and we resume by replaying persisted
               // events after it instead of re-sending the (potentially multi-KB)
-              // snapshot frame. If the catch-up is huge (client resuming after a
-              // long gap replays the whole tail, per-token deltas included), fall
-              // back to a fresh snapshot frame instead.
-              //
-              // Read the full range after the cursor (not the store's default
-              // page-bounded limit): the range is normally tiny (a fresh HTTP
-              // snapshot sequence) and the per-thread filter runs after reading, so
-              // a global cap could otherwise omit this thread's events.
+              // snapshot frame. The replay is bounded to the projection head
+              // (THREAD_RESUME_MAX_GAP) so a stale cursor far behind the head
+              // cannot OOM the server decoding every intervening event. Past the
+              // gap (or on epoch mismatch after a DB reset/restore) fall back to
+              // a fresh thread snapshot instead.
               if (input.afterSequence !== undefined) {
                 const afterSequence = input.afterSequence;
 
@@ -1676,30 +1691,30 @@ const makeWsRpcLayer = (
                   return Stream.concat(Stream.make(snapshotFrame), synchronizedThenLive);
                 }
 
-                const catchUpEvents = yield* Stream.runCollect(
-                  orchestrationEngine
-                    .readEvents(afterSequence, Number.MAX_SAFE_INTEGER)
-                    .pipe(Stream.take(CATCH_UP_REPLAY_THRESHOLD + 1)),
-                ).pipe(
-                  Effect.mapError(
-                    (cause) =>
-                      new OrchestrationGetSnapshotError({
-                        message: `Failed to replay thread ${input.threadId} events`,
-                        cause,
-                      }),
-                  ),
-                );
-
-                if (catchUpEvents.length > CATCH_UP_REPLAY_THRESHOLD) {
-                  const snapshotFrame = yield* loadThreadSnapshotFrame;
-                  return Stream.concat(Stream.make(snapshotFrame), synchronizedThenLive);
+                const headSequence = yield* orchestrationEngine.latestSequence;
+                const replayGap = headSequence - afterSequence;
+                if (replayGap >= 0 && replayGap <= THREAD_RESUME_MAX_GAP) {
+                  const catchUpStream = orchestrationEngine
+                    .readEvents(afterSequence, replayGap)
+                    .pipe(
+                      Stream.filter(isThisThreadDetailEvent),
+                      Stream.map((event) => ({
+                        kind: "event" as const,
+                        event: projectActivityEvent(event),
+                      })),
+                      Stream.mapError(
+                        (cause) =>
+                          new OrchestrationGetSnapshotError({
+                            message: `Failed to replay thread ${input.threadId} events`,
+                            cause,
+                          }),
+                      ),
+                    );
+                  return Stream.concat(catchUpStream, synchronizedThenLive);
                 }
-
-                const catchUpStream = Stream.fromIterable(catchUpEvents).pipe(
-                  Stream.filter(isThisThreadDetailEvent),
-                  Stream.map((event) => ({ kind: "event" as const, event })),
-                );
-                return Stream.concat(catchUpStream, synchronizedThenLive);
+                // Gap too large (or cursor ahead of authoritative state): fall
+                // through to the snapshot path so the client converges from a
+                // fresh thread detail instead of an unbounded replay.
               }
 
               const snapshotFrame = yield* loadThreadSnapshotFrame;
@@ -1736,6 +1751,33 @@ const makeWsRpcLayer = (
           observeRpcEffect(WS_METHODS.serverUpdateServer, serverSelfUpdate.update(input), {
             "rpc.aggregate": "server",
           }),
+        [WS_METHODS.serverUpdateServerWithProgress]: (input) =>
+          observeRpcStream(
+            WS_METHODS.serverUpdateServerWithProgress,
+            Stream.callback<ServerSelfUpdateProgressEvent, ServerSelfUpdateError>((queue) =>
+              serverSelfUpdate
+                .update(input, (stage) =>
+                  Queue.offer(queue, {
+                    type: "progress",
+                    stage,
+                  }).pipe(Effect.asVoid),
+                )
+                .pipe(
+                  Effect.flatMap((result) =>
+                    Queue.offer(queue, {
+                      type: "complete",
+                      result,
+                    }),
+                  ),
+                  Effect.catchTags({
+                    ServerSelfUpdateError: (error) => Queue.fail(queue, error),
+                  }),
+                  Effect.andThen(Queue.end(queue)),
+                  Effect.forkScoped,
+                ),
+            ),
+            { "rpc.aggregate": "server" },
+          ),
         [WS_METHODS.serverUpsertKeybinding]: (rule) =>
           observeRpcEffect(
             WS_METHODS.serverUpsertKeybinding,
@@ -1965,6 +2007,23 @@ const makeWsRpcLayer = (
               Effect.mapError(
                 (cause) =>
                   new ProjectSearchEntriesError({
+                    cwd: input.cwd,
+                    queryLength: input.query.length,
+                    limit: input.limit,
+                    ...projectEntriesFailureContext(cause),
+                    cause,
+                  }),
+              ),
+            ),
+            { "rpc.aggregate": "workspace" },
+          ),
+        [WS_METHODS.projectsSearchContents]: (input) =>
+          observeRpcEffect(
+            WS_METHODS.projectsSearchContents,
+            workspaceEntries.searchContents(input).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ProjectSearchContentsError({
                     cwd: input.cwd,
                     queryLength: input.query.length,
                     limit: input.limit,

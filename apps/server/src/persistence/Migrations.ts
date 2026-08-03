@@ -9,8 +9,8 @@
  */
 
 import * as Migrator from "effect/unstable/sql/Migrator";
-import * as Layer from "effect/Layer";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 
 // Import all migrations statically
 import Migration0001 from "./Migrations/001_OrchestrationEvents.ts";
@@ -45,14 +45,18 @@ import Migration0029 from "./Migrations/029_ProjectionThreadDetailOrderingIndexe
 import Migration0030 from "./Migrations/030_ProjectionThreadShellArchiveIndexes.ts";
 import Migration0031 from "./Migrations/031_AuthAuthorizationScopes.ts";
 import Migration0032 from "./Migrations/032_AuthPairingProofKeyThumbprint.ts";
+// Local fork migrations (IDs stable for existing fork databases).
 import Migration0033 from "./Migrations/033_ProjectionContextUsageIndex.ts";
 import Migration0034 from "./Migrations/034_UsageLedger.ts";
 import Migration0035 from "./Migrations/035_PushDevices.ts";
 import Migration0036 from "./Migrations/036_ProjectionThreadHasRunningSubagents.ts";
 import Migration0037 from "./Migrations/037_ProjectionEpoch.ts";
+// Upstream settled/snoozed renumbered after local-only migrations; files keep 038/039 names.
 import Migration0038 from "./Migrations/038_ProjectionThreadsSettled.ts";
 import Migration0039 from "./Migrations/039_ProjectionThreadsSnoozed.ts";
 import Migration0040 from "./Migrations/040_ProjectionProjectsSpace.ts";
+// Upstream title regeneration (was 035 on main) appended as 041 for this fork.
+import Migration0041 from "./Migrations/035_ProjectionThreadTitleRegeneration.ts";
 
 /**
  * Migration loader with all migrations defined inline.
@@ -105,7 +109,10 @@ export const migrationEntries = [
   [38, "ProjectionThreadsSettled", Migration0038],
   [39, "ProjectionThreadsSnoozed", Migration0039],
   [40, "ProjectionProjectsSpace", Migration0040],
+  [41, "ProjectionThreadTitleRegeneration", Migration0041],
 ] as const;
+
+export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
 
 export const makeMigrationLoader = (throughId?: number) =>
   Migrator.fromRecord(

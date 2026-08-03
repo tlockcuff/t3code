@@ -7,6 +7,7 @@ import type { SqlError } from "effect/unstable/sql/SqlError";
 
 import { runMigrations } from "../Migrations.ts";
 import { ServerConfig } from "../../config.ts";
+import * as ServiceLauncherClient from "../../cloud/serviceLauncherClient.ts";
 
 type RuntimeSqliteLayerConfig = {
   readonly filename: string;
@@ -30,30 +31,34 @@ const makeRuntimeSqliteLayer = Effect.fn("makeRuntimeSqliteLayer")(function* (
   return clientModule.layer(config);
 }, Layer.unwrap);
 
-const setup = Layer.effectDiscard(
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    yield* sql`PRAGMA journal_mode = WAL;`;
-    // NORMAL is safe under WAL (a crash can only lose the last transaction,
-    // never corrupt the DB) and avoids an fsync per commit.
-    yield* sql`PRAGMA synchronous = NORMAL;`;
-    // The CLI opens the same DB file as the server; without a busy timeout a
-    // concurrent writer fails instantly on SQLITE_BUSY instead of waiting.
-    yield* sql`PRAGMA busy_timeout = 5000;`;
-    yield* sql`PRAGMA foreign_keys = ON;`;
-    yield* runMigrations();
-  }),
-);
+const setup = (trial: boolean) =>
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`PRAGMA foreign_keys = ON;`;
+      if (!trial) {
+        yield* sql`PRAGMA journal_mode = WAL;`;
+        // NORMAL is safe under WAL (a crash can only lose the last transaction,
+        // never corrupt the DB) and avoids an fsync per commit.
+        yield* sql`PRAGMA synchronous = NORMAL;`;
+        // The CLI opens the same DB file as the server; without a busy timeout a
+        // concurrent writer fails instantly on SQLITE_BUSY instead of waiting.
+        yield* sql`PRAGMA busy_timeout = 5000;`;
+        yield* runMigrations();
+      }
+    }),
+  );
 
 export const makeSqlitePersistenceLive = Effect.fn("makeSqlitePersistenceLive")(function* (
   dbPath: string,
+  options?: { readonly trial?: boolean },
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   yield* fs.makeDirectory(path.dirname(dbPath), { recursive: true });
 
   return Layer.provideMerge(
-    setup,
+    setup(options?.trial === true),
     makeRuntimeSqliteLayer({
       filename: dbPath,
       spanAttributes: {
@@ -65,10 +70,14 @@ export const makeSqlitePersistenceLive = Effect.fn("makeSqlitePersistenceLive")(
 }, Layer.unwrap);
 
 export const SqlitePersistenceMemory = Layer.provideMerge(
-  setup,
+  setup(false),
   makeRuntimeSqliteLayer({ filename: ":memory:" }),
 );
 
 export const layerConfig = Layer.unwrap(
-  Effect.map(Effect.service(ServerConfig), ({ dbPath }) => makeSqlitePersistenceLive(dbPath)),
+  Effect.gen(function* () {
+    const { dbPath } = yield* ServerConfig;
+    const launcher = yield* ServiceLauncherClient.resolveServiceLauncherMode();
+    return makeSqlitePersistenceLive(dbPath, { trial: launcher.trial });
+  }),
 );
