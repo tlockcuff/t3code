@@ -3,6 +3,7 @@ export type SettingsSheetTarget =
   | "SettingsArchive"
   | "SettingsAppearance"
   | "SettingsUsage"
+  | "SettingsProjectGrouping"
   | "SettingsClientStorage";
 
 export type SettingsLegalDocumentTarget = "SettingsLegal";

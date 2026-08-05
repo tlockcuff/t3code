@@ -57,6 +57,8 @@ import Migration0039 from "./Migrations/039_ProjectionThreadsSnoozed.ts";
 import Migration0040 from "./Migrations/040_ProjectionProjectsSpace.ts";
 // Upstream title regeneration (was 035 on main) appended as 041 for this fork.
 import Migration0041 from "./Migrations/035_ProjectionThreadTitleRegeneration.ts";
+// Upstream thread pinning (was 036 on main) appended as 042 for this fork.
+import Migration0042 from "./Migrations/036_ProjectionThreadsPinned.ts";
 
 /**
  * Migration loader with all migrations defined inline.
@@ -110,6 +112,7 @@ export const migrationEntries = [
   [39, "ProjectionThreadsSnoozed", Migration0039],
   [40, "ProjectionProjectsSpace", Migration0040],
   [41, "ProjectionThreadTitleRegeneration", Migration0041],
+  [42, "ProjectionThreadsPinned", Migration0042],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
