@@ -1,4 +1,5 @@
 import {
+  classifyTaskAgentKind,
   EventId,
   MessageId,
   ThreadId,
@@ -12,7 +13,6 @@ import {
   deriveActivePlanState,
   deriveAllWorkLogEntries,
   deriveSubagentStates,
-  deriveSubagentWorkLog,
   derivePendingApprovals,
   derivePendingUserInputs,
   deriveTimelineEntries,
@@ -38,7 +38,19 @@ function makeActivity(overrides: {
   turnId?: string;
   sequence?: number;
 }): OrchestrationThreadActivity {
-  const payload = overrides.payload ?? {};
+  // Fixtures model post-ingestion rows: ingestion stamps agentKind on every
+  // task.* payload. Pass an explicit agentKind to model legacy rows.
+  const rawPayload = overrides.payload ?? {};
+  const payload =
+    overrides.kind?.startsWith("task.") && !("agentKind" in rawPayload)
+      ? {
+          ...rawPayload,
+          agentKind: classifyTaskAgentKind({
+            taskType: typeof rawPayload.taskType === "string" ? rawPayload.taskType : undefined,
+            agentId: typeof rawPayload.agentId === "string" ? rawPayload.agentId : undefined,
+          }),
+        }
+      : rawPayload;
   return {
     id: EventId.make(overrides.id ?? `activity-${nextActivityId++}`),
     createdAt: overrides.createdAt ?? "2026-02-23T00:00:00.000Z",
@@ -1690,227 +1702,214 @@ describe("deriveActiveWorkStartedAt", () => {
   });
 });
 
-describe("deriveSubagentStates", () => {
-  it("returns nothing when no task activities are present", () => {
-    const activities: OrchestrationThreadActivity[] = [
-      makeActivity({ kind: "tool.completed", summary: "bash" }),
-    ];
+describe("deriveWorkLogEntries quiet-timeline guarantee", () => {
+  it("N concurrent subagents produce exactly N lifecycle rows, zero attributed tool rows", () => {
+    const activities: OrchestrationThreadActivity[] = [];
+    for (let agent = 0; agent < 5; agent += 1) {
+      const taskId = `task-${agent}`;
+      // Progress ticks (several per agent) + attributed tool rows.
+      for (let tick = 0; tick < 4; tick += 1) {
+        activities.push(
+          makeActivity({
+            kind: "task.progress",
+            summary: `agent ${agent} tick ${tick}`,
+            tone: "info",
+            payload: { taskId, summary: `working ${tick}`, role: "explorer" },
+            turnId: "turn-batch",
+            sequence: agent * 20 + tick,
+          }),
+        );
+        activities.push(
+          makeActivity({
+            kind: "tool.completed",
+            summary: "Read",
+            payload: { itemType: "dynamic_tool_call", agentId: taskId },
+            sequence: agent * 20 + 10 + tick,
+          }),
+        );
+      }
+      activities.push(
+        makeActivity({
+          kind: "task.completed",
+          summary: "Task completed",
+          tone: "info",
+          payload: {
+            taskId,
+            status: "completed",
+            summary: `agent ${agent} done`,
+            role: "explorer",
+          },
+          turnId: "turn-batch",
+          sequence: agent * 20 + 19,
+        }),
+      );
+    }
 
-    expect(deriveSubagentStates(activities)).toEqual([]);
+    const entries = deriveWorkLogEntries(activities);
+    // A1 CTA design: all direct spawns in one turn collapse into ONE
+    // call-to-action row carrying the batch's agent ids.
+    const spawnRows = entries.filter((entry) => entry.agentSpawn !== undefined);
+    expect(spawnRows).toHaveLength(1);
+    expect(spawnRows[0]!.agentSpawn!.agentTaskIds).toHaveLength(5);
+    expect(spawnRows[0]!.agentSpawn!.workflowId).toBeNull();
+    // No agent-attributed tool rows leak into the main log.
+    expect(entries.some((entry) => entry.sourceActivityKind?.startsWith("tool."))).toBe(false);
   });
 
-  it("folds started/progress/completed into a single subagent per task id", () => {
-    const activities: OrchestrationThreadActivity[] = [
+  it("a workflow run and its members collapse into one CTA row keyed to the coordinator", () => {
+    const entries = deriveWorkLogEntries([
       makeActivity({
-        id: "started",
-        createdAt: "2026-02-23T00:00:01.000Z",
-        kind: "task.started",
-        summary: "Task started",
-        payload: {
-          taskId: "task-1",
-          detail: "Review the database layer",
-          subagentType: "code-reviewer",
-        },
-      }),
-      makeActivity({
-        id: "progress",
-        createdAt: "2026-02-23T00:00:05.000Z",
         kind: "task.progress",
-        summary: "Reasoning update",
-        payload: {
-          taskId: "task-1",
-          description: "Review the database layer",
-          summary: "Reading migrations",
-          lastToolName: "Grep",
-          usage: { total_tokens: 12_500, tool_uses: 4 },
-        },
+        summary: "coordinator",
+        tone: "info",
+        payload: { taskId: "wf-1", taskType: "local_workflow", workflowName: "math-check" },
+        sequence: 1,
       }),
       makeActivity({
-        id: "completed",
-        createdAt: "2026-02-23T00:00:09.000Z",
+        kind: "task.progress",
+        summary: "member",
+        tone: "info",
+        payload: { taskId: "wf-1:wf:0", status: "running", parentAgentId: "wf-1" },
+        sequence: 2,
+      }),
+      makeActivity({
         kind: "task.completed",
-        summary: "Task completed",
-        payload: { taskId: "task-1", status: "completed" },
+        summary: "member done",
+        tone: "info",
+        payload: { taskId: "wf-1:wf:1", status: "completed", parentAgentId: "wf-1" },
+        sequence: 3,
       }),
-    ];
-
-    const subagents = deriveSubagentStates(activities);
-    expect(subagents).toHaveLength(1);
-    expect(subagents[0]).toMatchObject({
-      taskId: "task-1",
-      subagentType: "code-reviewer",
-      description: "Review the database layer",
-      status: "completed",
-      startedAt: "2026-02-23T00:00:01.000Z",
-      updatedAt: "2026-02-23T00:00:09.000Z",
-      summary: "Reading migrations",
-      lastToolName: "Grep",
-      usage: { totalTokens: 12_500, toolUses: 4 },
-    });
-  });
-
-  it("treats a task without a completion as still running", () => {
-    const activities: OrchestrationThreadActivity[] = [
-      makeActivity({
-        kind: "task.started",
-        payload: { taskId: "task-1", detail: "Audit auth" },
-      }),
-    ];
-
-    const [subagent] = deriveSubagentStates(activities);
-    expect(subagent?.status).toBe("running");
-  });
-
-  it("preserves failed and stopped terminal statuses", () => {
-    const failed = deriveSubagentStates([
-      makeActivity({ kind: "task.started", payload: { taskId: "t" } }),
-      makeActivity({ kind: "task.completed", payload: { taskId: "t", status: "failed" } }),
     ]);
-    const stopped = deriveSubagentStates([
-      makeActivity({ kind: "task.started", payload: { taskId: "t" } }),
-      makeActivity({ kind: "task.completed", payload: { taskId: "t", status: "stopped" } }),
+    const spawnRows = entries.filter((entry) => entry.agentSpawn !== undefined);
+    expect(spawnRows).toHaveLength(1);
+    expect(spawnRows[0]!.agentSpawn!.workflowId).toBe("wf-1");
+    expect(spawnRows[0]!.agentSpawn!.agentTaskIds).toEqual(
+      expect.arrayContaining(["wf-1", "wf-1:wf:0", "wf-1:wf:1"]),
+    );
+  });
+
+  it("keeps unattributed tool rows (over-hiding loses the only signal)", () => {
+    const entries = deriveWorkLogEntries([
+      makeActivity({
+        kind: "tool.completed",
+        summary: "Bash",
+        payload: { itemType: "command_execution", command: "ls" },
+      }),
     ]);
-
-    expect(failed[0]?.status).toBe("failed");
-    expect(stopped[0]?.status).toBe("stopped");
+    expect(entries).toHaveLength(1);
   });
 
-  it("tracks concurrent subagents separately and sorts running ones first", () => {
-    const activities: OrchestrationThreadActivity[] = [
+  it("folds timelineBypass agent rows into one CTA (Codex children, workflow members)", () => {
+    // Codex children carry their parent's spawn turn (spawnTurnId stamping),
+    // which is what batches a fleet into one CTA.
+    const entries = deriveWorkLogEntries([
       makeActivity({
-        createdAt: "2026-02-23T00:00:01.000Z",
-        kind: "task.started",
-        payload: { taskId: "done", detail: "Finished work" },
+        kind: "task.progress",
+        summary: "child work",
+        tone: "info",
+        payload: { taskId: "child-1", timelineBypass: true },
+        turnId: "turn-spawn",
       }),
       makeActivity({
-        createdAt: "2026-02-23T00:00:02.000Z",
-        kind: "task.started",
-        payload: { taskId: "running", detail: "Ongoing work" },
+        kind: "task.progress",
+        summary: "child work again",
+        tone: "info",
+        payload: { taskId: "child-2", timelineBypass: true },
+        turnId: "turn-spawn",
       }),
-      makeActivity({
-        createdAt: "2026-02-23T00:00:03.000Z",
-        kind: "task.completed",
-        payload: { taskId: "done", status: "completed" },
-      }),
-    ];
-
-    const subagents = deriveSubagentStates(activities);
-    expect(subagents.map((subagent) => subagent.taskId)).toEqual(["running", "done"]);
+    ]);
+    // Not suppressed outright (a Codex fleet's rows are ALL bypassed and
+    // still need a CTA anchor) — but never more than the batch's single row.
+    expect(entries).toHaveLength(1);
+    expect(entries[0]!.agentSpawn?.agentTaskIds).toEqual(["child-1", "child-2"]);
   });
 
-  it("ignores task activities that carry no task id", () => {
-    const activities: OrchestrationThreadActivity[] = [
-      makeActivity({ kind: "task.progress", payload: { description: "orphaned" } }),
-    ];
-
-    expect(deriveSubagentStates(activities)).toEqual([]);
+  it("timelineBypass non-agent rows (background shells) stay suppressed", () => {
+    const entries = deriveWorkLogEntries([
+      makeActivity({
+        kind: "task.progress",
+        summary: "stall",
+        tone: "info",
+        payload: { taskId: "sh-1", taskType: "local_bash", timelineBypass: true },
+      }),
+    ]);
+    expect(entries).toHaveLength(0);
   });
 
-  it("carries workflow name through when the provider reports one", () => {
-    const activities: OrchestrationThreadActivity[] = [
+  it("drops task.updated and tool.progress from the work log (fold input only)", () => {
+    const entries = deriveWorkLogEntries([
       makeActivity({
-        kind: "task.started",
-        payload: { taskId: "task-1", detail: "Step 1", workflowName: "review-changes" },
+        kind: "task.updated",
+        summary: "Task running",
+        tone: "info",
+        payload: { taskId: "task-1", status: "running" },
       }),
-    ];
-
-    expect(deriveSubagentStates(activities)[0]?.workflowName).toBe("review-changes");
+      makeActivity({
+        kind: "tool.progress",
+        summary: "Read",
+        tone: "info",
+        payload: { taskId: "task-1", toolName: "Read" },
+      }),
+    ]);
+    expect(entries).toHaveLength(0);
   });
 });
 
-describe("subagent work log nesting", () => {
-  const subagentToolActivity = (overrides: {
-    id: string;
-    toolCallId: string;
-    parentToolCallId?: string;
-    summary?: string;
-    createdAt?: string;
-  }): OrchestrationThreadActivity =>
-    makeActivity({
-      id: overrides.id,
-      createdAt: overrides.createdAt ?? "2026-02-23T00:00:01.000Z",
-      kind: "tool.completed",
-      summary: overrides.summary ?? "bash",
-      tone: "tool",
-      payload: {
-        itemType: "command_execution",
-        title: overrides.summary ?? "bash",
-        status: "completed",
-        toolCallId: overrides.toolCallId,
-        ...(overrides.parentToolCallId
-          ? { parentToolCallId: overrides.parentToolCallId, subagentType: "code-reviewer" }
-          : {}),
-      },
-    });
-
-  it("keeps subagent entries out of the main work log", () => {
-    const activities: OrchestrationThreadActivity[] = [
-      subagentToolActivity({ id: "main", toolCallId: "toolu_main" }),
-      subagentToolActivity({
-        id: "child",
-        toolCallId: "toolu_child",
-        parentToolCallId: "toolu_task",
-        createdAt: "2026-02-23T00:00:02.000Z",
+describe("rerun workflows", () => {
+  it("turn-less direct spawns do not collapse into one global batch", () => {
+    // Rows that lost their turn id (defensive path) group per task, so two
+    // unrelated turn-less spawns never merge into one immortal CTA.
+    const entries = deriveWorkLogEntries([
+      makeActivity({
+        kind: "task.started",
+        summary: "Task started",
+        payload: { taskId: "loose-1", taskType: "local_agent", role: "a" },
+        sequence: 1,
       }),
-    ];
-
-    const mainLog = deriveWorkLogEntries(activities);
-    expect(mainLog.map((entry) => entry.id)).toEqual(["main"]);
-
-    // ...but the full list still has both.
-    expect(deriveAllWorkLogEntries(activities)).toHaveLength(2);
+      makeActivity({
+        kind: "task.started",
+        summary: "Task started",
+        payload: { taskId: "loose-2", taskType: "local_agent", role: "b" },
+        sequence: 2,
+      }),
+    ]);
+    const spawnRows = entries.filter((entry) => entry.agentSpawn !== undefined);
+    expect(spawnRows).toHaveLength(2);
+    expect(spawnRows.map((row) => row.agentSpawn!.agentTaskIds)).toEqual([
+      ["loose-1"],
+      ["loose-2"],
+    ]);
   });
 
-  it("groups subagent entries under the Task tool call that spawned them", () => {
-    const activities: OrchestrationThreadActivity[] = [
-      subagentToolActivity({
-        id: "child-a",
-        toolCallId: "toolu_a",
-        parentToolCallId: "toolu_task",
+  it("each workflow run gets its own CTA row (distinct coordinator ids)", () => {
+    const entries = deriveWorkLogEntries([
+      makeActivity({
+        kind: "task.progress",
+        summary: "run 1",
+        tone: "info",
+        payload: { taskId: "wf-run1", taskType: "local_workflow", workflowName: "math-check" },
+        turnId: "turn-1",
+        sequence: 1,
       }),
-      subagentToolActivity({
-        id: "child-b",
-        toolCallId: "toolu_b",
-        parentToolCallId: "toolu_task",
-        createdAt: "2026-02-23T00:00:02.000Z",
+      makeActivity({
+        kind: "task.completed",
+        summary: "run 1 done",
+        tone: "info",
+        payload: { taskId: "wf-run1", status: "completed", taskType: "local_workflow" },
+        turnId: "turn-1",
+        sequence: 2,
       }),
-      subagentToolActivity({
-        id: "other-agent",
-        toolCallId: "toolu_c",
-        parentToolCallId: "toolu_other_task",
-        createdAt: "2026-02-23T00:00:03.000Z",
+      makeActivity({
+        kind: "task.progress",
+        summary: "run 2",
+        tone: "info",
+        payload: { taskId: "wf-run2", taskType: "local_workflow", workflowName: "math-check" },
+        turnId: "turn-2",
+        sequence: 3,
       }),
-    ];
-
-    const tree = deriveSubagentWorkLog(deriveAllWorkLogEntries(activities));
-
-    expect(tree.get("toolu_task")?.map((entry) => entry.id)).toEqual(["child-a", "child-b"]);
-    expect(tree.get("toolu_other_task")?.map((entry) => entry.id)).toEqual(["other-agent"]);
-    expect(tree.get("toolu_task")?.[0]?.subagentType).toBe("code-reviewer");
-  });
-
-  it("never collapses an identical-looking subagent call into a main-thread one", () => {
-    // Same itemType and label; only the originating agent differs.
-    const activities: OrchestrationThreadActivity[] = [
-      subagentToolActivity({ id: "main", toolCallId: "toolu_main", summary: "bash" }),
-      subagentToolActivity({
-        id: "child",
-        toolCallId: "toolu_child",
-        parentToolCallId: "toolu_task",
-        summary: "bash",
-        createdAt: "2026-02-23T00:00:02.000Z",
-      }),
-    ];
-
-    const all = deriveAllWorkLogEntries(activities);
-    expect(all.map((entry) => entry.id)).toEqual(["main", "child"]);
-  });
-
-  it("returns an empty tree when nothing is parented", () => {
-    const activities: OrchestrationThreadActivity[] = [
-      subagentToolActivity({ id: "main", toolCallId: "toolu_main" }),
-    ];
-
-    expect(deriveSubagentWorkLog(deriveAllWorkLogEntries(activities)).size).toBe(0);
+    ]);
+    const spawnRows = entries.filter((entry) => entry.agentSpawn !== undefined);
+    expect(spawnRows.map((row) => row.agentSpawn!.workflowId)).toEqual(["wf-run1", "wf-run2"]);
+    expect(spawnRows.map((row) => row.turnId)).toEqual(["turn-1", "turn-2"]);
   });
 });

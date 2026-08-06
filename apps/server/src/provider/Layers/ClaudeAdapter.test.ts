@@ -56,6 +56,7 @@ class FakeClaudeQuery implements AsyncIterable<SDKMessage> {
   private failure: unknown | undefined;
 
   public readonly interruptCalls: Array<void> = [];
+  public readonly stopTaskCalls: Array<string> = [];
   public readonly setModelCalls: Array<string | undefined> = [];
   public readonly setPermissionModeCalls: Array<string> = [];
   public readonly setMaxThinkingTokensCalls: Array<number | null> = [];
@@ -97,6 +98,10 @@ class FakeClaudeQuery implements AsyncIterable<SDKMessage> {
 
   readonly interrupt = async (): Promise<void> => {
     this.interruptCalls.push(undefined);
+  };
+
+  readonly stopTask = async (taskId: string): Promise<void> => {
+    this.stopTaskCalls.push(taskId);
   };
 
   readonly setModel = async (model?: string): Promise<void> => {
@@ -1446,12 +1451,17 @@ describe("ClaudeAdapterLive", () => {
     );
   });
 
-  it.effect("treats Claude ede_diagnostic mid tool_use results as interrupted", () => {
+  it.effect("interruptTurn stops every live task before interrupting the turn", () => {
     const harness = makeHarness();
     return Effect.gen(function* () {
       const adapter = yield* ClaudeAdapter;
 
-      const runtimeEventsFiber = yield* Stream.take(adapter.streamEvents, 6).pipe(
+      // Wait for the three task.* runtime events to prove the lifecycle
+      // handlers processed the emissions (no wall-clock sleeps under the
+      // test clock).
+      const taskEventsFiber = yield* adapter.streamEvents.pipe(
+        Stream.filter((event) => event.type.startsWith("task.")),
+        Stream.take(3),
         Stream.runCollect,
         Effect.forkChild,
       );
@@ -1461,60 +1471,71 @@ describe("ClaudeAdapterLive", () => {
         provider: ProviderDriverKind.make("claudeAgent"),
         runtimeMode: "full-access",
       });
-
-      const turn = yield* adapter.sendTurn({
+      yield* adapter.sendTurn({
         threadId: session.threadId,
-        input: "hello",
+        input: "spawn agents",
         attachments: [],
       });
 
-      // Emitted by the Claude agent loop when cancel races mid tool_use.
       harness.query.emit({
-        type: "result",
-        subtype: "error_during_execution",
-        is_error: true,
-        errors: ["[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=tool_use"],
-        stop_reason: "tool_use",
-        session_id: "sdk-session-ede",
-        uuid: "result-ede",
+        type: "system",
+        subtype: "task_started",
+        task_id: "task-live",
+        description: "Agent A",
+        task_type: "local_agent",
+        uuid: "task-live-uuid",
+        session_id: "sdk-session",
+      } as unknown as SDKMessage);
+      harness.query.emit({
+        type: "system",
+        subtype: "task_started",
+        task_id: "task-settled",
+        description: "Agent B",
+        task_type: "local_agent",
+        uuid: "task-settled-uuid",
+        session_id: "sdk-session",
+      } as unknown as SDKMessage);
+      harness.query.emit({
+        type: "system",
+        subtype: "task_notification",
+        task_id: "task-settled",
+        status: "completed",
+        output_file: "/tmp/task-settled.jsonl",
+        summary: "done",
+        uuid: "task-settled-done-uuid",
+        session_id: "sdk-session",
       } as unknown as SDKMessage);
 
-      const runtimeEvents = Array.from(yield* Fiber.join(runtimeEventsFiber));
-      assert.deepEqual(
-        runtimeEvents.map((event) => event.type),
-        [
-          "session.started",
-          "session.configured",
-          "session.state.changed",
-          "turn.started",
-          "thread.started",
-          "turn.completed",
-        ],
-      );
+      yield* Fiber.join(taskEventsFiber);
 
-      const turnCompleted = runtimeEvents[runtimeEvents.length - 1];
-      assert.equal(turnCompleted?.type, "turn.completed");
-      if (turnCompleted?.type === "turn.completed") {
-        assert.equal(String(turnCompleted.turnId), String(turn.turnId));
-        assert.equal(turnCompleted.payload.state, "interrupted");
-        assert.equal(
-          turnCompleted.payload.errorMessage,
-          "[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=tool_use",
-        );
-      }
-      assert.isFalse(runtimeEvents.some((event) => event.type === "runtime.error"));
+      yield* adapter.interruptTurn(session.threadId);
+
+      // Only the still-live task is stopped; interrupt always fires after.
+      assert.deepEqual(harness.query.stopTaskCalls, ["task-live"]);
+      assert.equal(harness.query.interruptCalls.length, 1);
     }).pipe(
       Effect.provideService(Random.Random, makeDeterministicRandomService()),
       Effect.provide(harness.layer),
     );
   });
 
-  it.effect("treats results after interruptTurn as interrupted even without abort text", () => {
+  it.effect("workflow member coalescing: identical snapshots suppress, changes emit", () => {
     const harness = makeHarness();
     return Effect.gen(function* () {
       const adapter = yield* ClaudeAdapter;
 
-      const runtimeEventsFiber = yield* Stream.take(adapter.streamEvents, 6).pipe(
+      // Collect task.progress until member-0's tick-3 emission lands, then
+      // evaluate member emissions.
+      const progressFiber = yield* adapter.streamEvents.pipe(
+        Stream.filter((event) => event.type === "task.progress"),
+        Stream.takeUntil(
+          // Sentinel: member-0's tick-3 emission (tokens 20) — members are
+          // emitted after the coordinator row within a tick.
+          (event) =>
+            (event.payload as { taskId?: string }).taskId === "wf-coalesce:wf:0" &&
+            (event.payload as { typedUsage?: { totalTokens?: number } }).typedUsage?.totalTokens ===
+              20,
+        ),
         Stream.runCollect,
         Effect.forkChild,
       );
@@ -1524,44 +1545,76 @@ describe("ClaudeAdapterLive", () => {
         provider: ProviderDriverKind.make("claudeAgent"),
         runtimeMode: "full-access",
       });
-
-      const turn = yield* adapter.sendTurn({
+      yield* adapter.sendTurn({
         threadId: session.threadId,
-        input: "hello",
+        input: "run workflow",
         attachments: [],
       });
 
-      yield* adapter.interruptTurn(session.threadId, turn.turnId);
+      const memberSnapshot = (tokens: number) => [
+        { type: "workflow_phase", index: 0, title: "Work" },
+        {
+          type: "workflow_agent",
+          index: 0,
+          state: "running",
+          label: "member-0",
+          phaseIndex: 0,
+          tokens,
+        },
+        {
+          type: "workflow_agent",
+          index: 1,
+          state: "running",
+          label: "member-1",
+          phaseIndex: 0,
+          tokens: 50,
+        },
+      ];
+      const tick = (usageTotal: number, snapshot: ReturnType<typeof memberSnapshot>) =>
+        harness.query.emit({
+          type: "system",
+          subtype: "task_progress",
+          task_id: "wf-coalesce",
+          description: "Coalescing workflow",
+          usage: { total_tokens: usageTotal, tool_uses: 1, duration_ms: 10 },
+          workflow_progress: snapshot,
+          uuid: `wf-tick-${usageTotal}`,
+          session_id: "sdk-session",
+        } as unknown as SDKMessage);
 
-      harness.query.emit({
-        type: "result",
-        subtype: "error_during_execution",
-        is_error: true,
-        errors: ["something opaque from the agent loop"],
-        stop_reason: "tool_use",
-        session_id: "sdk-session-interrupt-flag",
-        uuid: "result-interrupt-flag",
-      } as unknown as SDKMessage);
+      // Tick 1: both members are new -> 2 member events.
+      tick(100, memberSnapshot(10));
+      // Tick 2: IDENTICAL member snapshot -> 0 member events (coordinator
+      // usage changed, but members did not).
+      tick(200, memberSnapshot(10));
+      // Tick 3: member-0's tokens advanced -> exactly 1 member event.
+      tick(300, memberSnapshot(20));
 
-      const runtimeEvents = Array.from(yield* Fiber.join(runtimeEventsFiber));
-      const turnCompleted = runtimeEvents[runtimeEvents.length - 1];
-      assert.equal(turnCompleted?.type, "turn.completed");
-      if (turnCompleted?.type === "turn.completed") {
-        assert.equal(turnCompleted.payload.state, "interrupted");
+      const progressEvents = Array.from(yield* Fiber.join(progressFiber));
+      const byMember = new Map<string, number>();
+      for (const event of progressEvents) {
+        const taskId = (event.payload as { taskId: string }).taskId;
+        if (!taskId.includes(":wf:")) continue;
+        byMember.set(taskId, (byMember.get(taskId) ?? 0) + 1);
       }
-      assert.isFalse(runtimeEvents.some((event) => event.type === "runtime.error"));
+      // member-0: tick 1 + tick 3. member-1: tick 1 only (tick 2 identical,
+      // tick 3 unchanged).
+      assert.equal(byMember.get("wf-coalesce:wf:0"), 2);
+      assert.equal(byMember.get("wf-coalesce:wf:1"), 1);
     }).pipe(
       Effect.provideService(Random.Random, makeDeterministicRandomService()),
       Effect.provide(harness.layer),
     );
   });
 
-  it.effect("does not leak interrupt intent when interruptTurn fires with no active turn", () => {
+  it.effect("task.started carries model/effort; subagent snapshots refine the model", () => {
     const harness = makeHarness();
     return Effect.gen(function* () {
       const adapter = yield* ClaudeAdapter;
 
-      const runtimeEventsFiber = yield* Stream.take(adapter.streamEvents, 6).pipe(
+      const taskEventsFiber = yield* adapter.streamEvents.pipe(
+        Stream.filter((event) => event.type.startsWith("task.")),
+        Stream.take(2),
         Stream.runCollect,
         Effect.forkChild,
       );
@@ -1569,107 +1622,65 @@ describe("ClaudeAdapterLive", () => {
       const session = yield* adapter.startSession({
         threadId: THREAD_ID,
         provider: ProviderDriverKind.make("claudeAgent"),
+        modelSelection: createModelSelection(
+          ProviderInstanceId.make("claudeAgent"),
+          "claude-opus-4-6",
+          [{ id: "effort", value: "max" }],
+        ),
         runtimeMode: "full-access",
       });
-
-      // Interrupt with no turn active: the flag must NOT be set, so it cannot
-      // survive into and misclassify the next turn.
-      yield* adapter.interruptTurn(session.threadId, TurnId.make("turn-none"));
-
-      const turn = yield* adapter.sendTurn({
+      yield* adapter.sendTurn({
         threadId: session.threadId,
-        input: "hello",
+        input: "spawn an agent",
         attachments: [],
       });
 
+      // No explicit model/effort on the launch input: the task inherits the
+      // session's selection.
       harness.query.emit({
-        type: "result",
-        subtype: "success",
-        is_error: false,
-        errors: [],
-        session_id: "sdk-session-interrupt-stale",
-        uuid: "result-interrupt-stale",
+        type: "system",
+        subtype: "task_started",
+        task_id: "task-model",
+        description: "Agent M",
+        task_type: "local_agent",
+        tool_use_id: "toolu_agent_m",
+        uuid: "task-model-uuid",
+        session_id: "sdk-session",
+      } as unknown as SDKMessage);
+      // The subagent's assistant snapshot carries the authoritative API
+      // model id, which refines the linkage on later rows.
+      harness.query.emit({
+        type: "assistant",
+        parent_tool_use_id: "toolu_agent_m",
+        message: {
+          model: "claude-sonnet-5[1m]",
+          content: [],
+        },
+        uuid: "subagent-snapshot-uuid",
+        session_id: "sdk-session",
+      } as unknown as SDKMessage);
+      harness.query.emit({
+        type: "system",
+        subtype: "task_progress",
+        task_id: "task-model",
+        description: "Agent M",
+        usage: { total_tokens: 100, tool_uses: 1, duration_ms: 10 },
+        uuid: "task-model-progress-uuid",
+        session_id: "sdk-session",
       } as unknown as SDKMessage);
 
-      const runtimeEvents = Array.from(yield* Fiber.join(runtimeEventsFiber));
-      const turnCompleted = runtimeEvents.find((event) => event.type === "turn.completed");
-      assert.equal(turnCompleted?.type, "turn.completed");
-      if (turnCompleted?.type === "turn.completed") {
-        assert.equal(String(turnCompleted.turnId), String(turn.turnId));
-        assert.equal(turnCompleted.payload.state, "completed");
+      const taskEvents = Array.from(yield* Fiber.join(taskEventsFiber));
+      const started = taskEvents[0];
+      assert.equal(started?.type, "task.started");
+      if (started?.type === "task.started") {
+        assert.equal(started.payload.model, "claude-opus-4-6");
+        assert.equal(started.payload.effort, "max");
       }
-    }).pipe(
-      Effect.provideService(Random.Random, makeDeterministicRandomService()),
-      Effect.provide(harness.layer),
-    );
-  });
-
-  it.effect("clears stale interrupt intent when a new turn opens", () => {
-    const harness = makeHarness();
-    return Effect.gen(function* () {
-      const adapter = yield* ClaudeAdapter;
-
-      const runtimeEvents: Array<ProviderRuntimeEvent> = [];
-      const runtimeEventsFiber = yield* Stream.runForEach(adapter.streamEvents, (event) =>
-        Effect.sync(() => {
-          runtimeEvents.push(event);
-        }),
-      ).pipe(Effect.forkChild);
-
-      const session = yield* adapter.startSession({
-        threadId: THREAD_ID,
-        provider: ProviderDriverKind.make("claudeAgent"),
-        runtimeMode: "full-access",
-      });
-
-      // First turn: interrupt it (sets the flag) then feed an interrupted result.
-      const firstTurn = yield* adapter.sendTurn({
-        threadId: session.threadId,
-        input: "first",
-        attachments: [],
-      });
-      yield* adapter.interruptTurn(session.threadId, firstTurn.turnId);
-      harness.query.emit({
-        type: "result",
-        subtype: "error_during_execution",
-        is_error: true,
-        errors: ["opaque"],
-        stop_reason: "tool_use",
-        session_id: "sdk-session-stale-clear-1",
-        uuid: "result-stale-clear-1",
-      } as unknown as SDKMessage);
-      yield* Effect.yieldNow;
-      yield* Effect.yieldNow;
-
-      // Second turn opens: a normal success result must be classified completed
-      // because sendTurn reset the (already-consumed) interrupt intent.
-      const secondTurn = yield* adapter.sendTurn({
-        threadId: session.threadId,
-        input: "second",
-        attachments: [],
-      });
-      harness.query.emit({
-        type: "result",
-        subtype: "success",
-        is_error: false,
-        errors: [],
-        session_id: "sdk-session-stale-clear-2",
-        uuid: "result-stale-clear-2",
-      } as unknown as SDKMessage);
-      yield* Effect.yieldNow;
-      yield* Effect.yieldNow;
-      runtimeEventsFiber.interruptUnsafe();
-
-      const completed = runtimeEvents.filter((event) => event.type === "turn.completed");
-      assert.equal(completed.length, 2);
-      const firstCompleted = completed[0];
-      const secondCompleted = completed[1];
-      if (firstCompleted?.type === "turn.completed") {
-        assert.equal(firstCompleted.payload.state, "interrupted");
-      }
-      if (secondCompleted?.type === "turn.completed") {
-        assert.equal(String(secondCompleted.turnId), String(secondTurn.turnId));
-        assert.equal(secondCompleted.payload.state, "completed");
+      const progress = taskEvents[1];
+      assert.equal(progress?.type, "task.progress");
+      if (progress?.type === "task.progress") {
+        assert.equal(progress.payload.model, "claude-sonnet-5[1m]");
+        assert.equal(progress.payload.effort, "max");
       }
     }).pipe(
       Effect.provideService(Random.Random, makeDeterministicRandomService()),
