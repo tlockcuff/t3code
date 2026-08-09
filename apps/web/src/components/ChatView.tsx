@@ -83,12 +83,12 @@ import {
   derivePendingUserInputs,
   derivePhase,
   deriveTimelineEntries,
+  deriveWorkLogEntries,
   deriveActiveWorkStartedAt,
   deriveActivePlanState,
   deriveSubagentStates,
   deriveTurnPlans,
   findLatestProposedPlan,
-  deriveWorkLogEntries,
   hasActionableProposedPlan,
   isLatestTurnSettled,
 } from "../session-logic";
@@ -1557,7 +1557,6 @@ function ChatViewContent(props: ChatViewProps) {
     }
     return labels;
   }, [activeThreadKnownSessions]);
-  const activeThreadEnvironmentId = activeThread?.environmentId ?? null;
   const activeThreadRef = useMemo(
     () =>
       activeThreadEnvironmentId && activeThreadId

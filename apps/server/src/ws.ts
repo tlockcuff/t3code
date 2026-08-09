@@ -83,11 +83,6 @@ import {
 import { normalizeDispatchCommand } from "./orchestration/Normalizer.ts";
 import * as OrchestrationEngine from "./orchestration/Services/OrchestrationEngine.ts";
 import * as ProjectionSnapshotQuery from "./orchestration/Services/ProjectionSnapshotQuery.ts";
-import { readClaudeStatsCacheUsage } from "./usage/claudeStatsCache.ts";
-import { readCodexSessionUsage } from "./usage/codexSessionUsage.ts";
-import { readCursorUsageHistory } from "./usage/cursorUsageHistory.ts";
-import { readGrokLogUsage } from "./usage/grokLogUsage.ts";
-import { MODEL_PRICING_VERSION } from "./usage/modelPricing.ts";
 import {
   observeRpcEffect as instrumentRpcEffect,
   observeRpcStream as instrumentRpcStream,
@@ -1596,47 +1591,18 @@ const makeWsRpcLayer = (
             ),
             { "rpc.aggregate": "orchestration" },
           ),
-        [ORCHESTRATION_WS_METHODS.getMachineUsageHistory]: (input) =>
+        [ORCHESTRATION_WS_METHODS.getMachineUsageHistory]: (_input) =>
           observeRpcEffect(
             ORCHESTRATION_WS_METHODS.getMachineUsageHistory,
-            Effect.gen(function* () {
-              const range = {
-                ...(input.fromDay !== undefined ? { fromDay: input.fromDay } : {}),
-                ...(input.toDay !== undefined ? { toDay: input.toDay } : {}),
-              };
-              const claude = readClaudeStatsCacheUsage(range);
-              const codex = readCodexSessionUsage(range);
-              const [grok, cursor] = yield* Effect.promise(() =>
-                Promise.all([readGrokLogUsage(range), readCursorUsageHistory(range)]),
-              );
-              return {
-                sources: [claude, codex, grok, cursor].map((source) => ({
-                  provider: source.provider,
-                  status: source.status,
-                  daily: source.daily.map((row) => ({
-                    ...row,
-                    model: row.model && row.model.trim().length > 0 ? row.model.trim() : null,
-                  })),
-                  ...(source.error ? { error: source.error } : {}),
-                  ...(source.sourcePath ? { sourcePath: source.sourcePath } : {}),
-                })),
-                pricingVersion: MODEL_PRICING_VERSION,
-              };
+            // Local machine-log usage dashboard retired; use upstream UsageService /usage.
+            Effect.succeed({
+              sources: [] as const,
+              pricingVersion: "retired-local-machine-usage",
             }).pipe(
               Effect.flatMap((result) =>
                 Schema.decodeUnknownEffect(OrchestrationRpcSchemas.getMachineUsageHistory.output)(
                   result,
                 ),
-              ),
-              Effect.tapError((cause) =>
-                Effect.logError("orchestration machine usage history load failed", { cause }),
-              ),
-              Effect.mapError(
-                (cause) =>
-                  new OrchestrationGetSnapshotError({
-                    message: "Failed to load machine usage history",
-                    cause,
-                  }),
               ),
             ),
             { "rpc.aggregate": "orchestration" },
