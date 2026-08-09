@@ -68,7 +68,21 @@ export function totalTokens(totals: UsageTokenTotals): number {
  * an order of magnitude.
  */
 export function mightCarryUsage(line: string, provider: UsageProviderKind): boolean {
-  return provider === "claude" ? line.includes('"usage"') : line.includes('"token_count"');
+  switch (provider) {
+    case "claude":
+      return line.includes('"usage"');
+    case "codex":
+      return line.includes('"token_count"');
+    case "grok":
+      // Model attribution rides earlier log lines; usage lands on inference_done.
+      return (
+        line.includes("inference_done") ||
+        line.includes("model catalog") ||
+        line.includes("model changed") ||
+        line.includes("model switch") ||
+        line.includes("subagent model")
+      );
+  }
 }
 
 /* -------------------------------------------------------------------------- */
@@ -239,6 +253,122 @@ export function parseCodexLine(line: string, state: CodexScanState): UsageRecord
     // Codex does not report cost in the rollout.
     reportedCostUsd: null,
     // Rollout files are unique per session, so events need no global dedup.
+    dedupeKey: null,
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Grok CLI                                                                   */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Rolling state for `~/.grok/logs/unified.jsonl`.
+ *
+ * Inference events carry token counts but no model id. The active model is
+ * remembered per process id from earlier model-catalog / model-change lines so
+ * each `shell.turn.inference_done` can be attributed.
+ */
+export interface GrokScanState {
+  /** pid → model id observed so far in this file. */
+  readonly modelByPid: Map<number, string>;
+}
+
+export function initialGrokScanState(): GrokScanState {
+  return { modelByPid: new Map() };
+}
+
+function extractGrokModelId(msg: string, ctx: Record<string, unknown>): string | null {
+  let raw: unknown;
+  switch (msg) {
+    case "model changed":
+      raw = ctx.model;
+      break;
+    case "model catalog: notifying clients":
+      raw = ctx.current_model_id;
+      break;
+    case "backend_search: model switch":
+      raw = ctx.model ?? ctx.current_model_id ?? ctx.model_id;
+      break;
+    case "subagent model resolved":
+      raw = ctx.model_id ?? ctx.model;
+      break;
+    default:
+      return null;
+  }
+  if (typeof raw !== "string") return null;
+  const model = raw.trim();
+  return model.length > 0 ? model : null;
+}
+
+/**
+ * Feeds one line of the Grok unified log into `state`, returning a usage record
+ * when the line is `shell.turn.inference_done` with a known model for its pid.
+ */
+export function parseGrokLine(line: string, state: GrokScanState): UsageRecord | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(line);
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== "object" || parsed === null) return null;
+
+  const record = parsed as Record<string, unknown>;
+  const msg = typeof record["msg"] === "string" ? record["msg"].trim() : "";
+  if (msg.length === 0) return null;
+
+  const ctxRaw = record["ctx"];
+  const ctx =
+    typeof ctxRaw === "object" && ctxRaw !== null
+      ? (ctxRaw as Record<string, unknown>)
+      : ({} as Record<string, unknown>);
+  const pid =
+    typeof record["pid"] === "number" && Number.isFinite(record["pid"]) ? record["pid"] : null;
+
+  const modelFromEvent = extractGrokModelId(msg, ctx);
+  if (modelFromEvent !== null) {
+    if (pid !== null) state.modelByPid.set(pid, modelFromEvent);
+    return null;
+  }
+
+  if (msg !== "shell.turn.inference_done") return null;
+
+  const timestampMs = parseTimestampMs(record["ts"]);
+  if (timestampMs === null) return null;
+
+  const promptTokens = int(ctx["prompt_tokens"]);
+  const cachedRaw = int(ctx["cached_prompt_tokens"]);
+  const cachedInputTokens = Math.min(cachedRaw, promptTokens);
+  const uncachedInputTokens = Math.max(0, promptTokens - cachedInputTokens);
+  const outputTokens = int(ctx["completion_tokens"]);
+  // Reasoning is reported alongside completion and is a subset of it (same
+  // pattern as Codex). Never add it on top of output.
+  const reasoningTokens = Math.min(outputTokens, int(ctx["reasoning_tokens"]));
+
+  const totals: UsageTokenTotals = {
+    uncachedInputTokens,
+    cachedInputTokens,
+    cacheCreationTokens: 0,
+    outputTokens,
+    reasoningTokens,
+  };
+  if (totalTokens(totals) === 0) return null;
+
+  const model = pid !== null ? (state.modelByPid.get(pid) ?? "") : "";
+  // Without a model, LiteLLM pricing is a miss and the row still contributes
+  // tokens as unpriced. Prefer counting over dropping.
+  const resolvedModel = model.length > 0 ? model : "grok";
+
+  const sessionId = typeof record["sid"] === "string" ? record["sid"] : "";
+
+  return {
+    provider: "grok",
+    timestampMs,
+    model: resolvedModel,
+    sessionId,
+    totals,
+    reportedCostUsd: null,
+    // One inference event is unique; the unified log is append-only per machine.
     dedupeKey: null,
   };
 }

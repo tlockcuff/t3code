@@ -2,8 +2,10 @@ import { describe, expect, it } from "@effect/vitest";
 
 import {
   initialCodexScanState,
+  initialGrokScanState,
   parseClaudeLine,
   parseCodexLine,
+  parseGrokLine,
   totalTokens,
 } from "./usageTranscripts.ts";
 
@@ -133,6 +135,61 @@ describe("parseCodexLine", () => {
     expect(parseCodexLine(tokenCount(100, 0, 10, 0), state)).toBeNull();
     parseCodexLine(turnContext, state);
     expect(parseCodexLine(tokenCount(100, 0, 10, 0), state)).not.toBeNull();
+  });
+});
+
+describe("parseGrokLine", () => {
+  const modelCatalog = JSON.stringify({
+    ts: "2026-08-06T18:00:00.000Z",
+    pid: 50956,
+    msg: "model catalog: notifying clients",
+    ctx: { current_model_id: "grok-4.5", model_count: 1 },
+  });
+  const inferenceDone = JSON.stringify({
+    ts: "2026-08-06T18:34:58.009Z",
+    pid: 50956,
+    sid: "019fd7e3-18fd-77d0-b47a-64e946a26da0",
+    msg: "shell.turn.inference_done",
+    ctx: {
+      prompt_tokens: 230095,
+      cached_prompt_tokens: 228608,
+      completion_tokens: 373,
+      reasoning_tokens: 370,
+    },
+  });
+
+  it("attributes inference_done tokens to the model last seen for that pid", () => {
+    const state = initialGrokScanState();
+    expect(parseGrokLine(modelCatalog, state)).toBeNull();
+    const record = parseGrokLine(inferenceDone, state);
+
+    expect(record?.provider).toBe("grok");
+    expect(record?.model).toBe("grok-4.5");
+    expect(record?.sessionId).toBe("019fd7e3-18fd-77d0-b47a-64e946a26da0");
+    expect(record?.totals).toEqual({
+      uncachedInputTokens: 230095 - 228608,
+      cachedInputTokens: 228608,
+      cacheCreationTokens: 0,
+      outputTokens: 373,
+      reasoningTokens: 370,
+    });
+    expect(record?.reportedCostUsd).toBeNull();
+  });
+
+  it("falls back to a generic model id when the pid has no prior model event", () => {
+    const state = initialGrokScanState();
+    const record = parseGrokLine(inferenceDone, state);
+    expect(record?.model).toBe("grok");
+  });
+
+  it("ignores unrelated log lines", () => {
+    const state = initialGrokScanState();
+    expect(
+      parseGrokLine(
+        JSON.stringify({ ts: "2026-08-06T18:00:00.000Z", msg: "shell.tool.exec_done", ctx: {} }),
+        state,
+      ),
+    ).toBeNull();
   });
 });
 
