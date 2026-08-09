@@ -33,6 +33,7 @@ projectionRepositoriesLayer("Projection repositories", (it) => {
           instanceId: ProviderInstanceId.make("codex"),
           model: "gpt-5.4",
         },
+        defaultThreadEnvMode: null,
         scripts: [],
         space: null,
         createdAt: "2026-03-24T00:00:00.000Z",

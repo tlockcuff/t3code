@@ -61,6 +61,12 @@ import Migration0041 from "./Migrations/035_ProjectionThreadTitleRegeneration.ts
 import Migration0042 from "./Migrations/036_ProjectionThreadsPinned.ts";
 // Upstream keyset index (was 037 on main) appended as 043 for this fork.
 import Migration0043 from "./Migrations/037_ProjectionTurnsKeysetIndex.ts";
+// Upstream pin order key (was 038 on main) appended as 044 for this fork.
+import Migration0044 from "./Migrations/038_ProjectionThreadsPinOrderKey.ts";
+// Upstream default thread env mode (was 039 on main) appended as 045 for this fork.
+import Migration0045 from "./Migrations/039_ProjectionProjectsDefaultThreadEnvMode.ts";
+// Upstream project favicon path (was 040 on main) appended as 046 for this fork.
+import Migration0046 from "./Migrations/040_ProjectionProjectFaviconPath.ts";
 
 /**
  * Migration loader with all migrations defined inline.
@@ -116,6 +122,9 @@ export const migrationEntries = [
   [41, "ProjectionThreadTitleRegeneration", Migration0041],
   [42, "ProjectionThreadsPinned", Migration0042],
   [43, "ProjectionTurnsKeysetIndex", Migration0043],
+  [44, "ProjectionThreadsPinOrderKey", Migration0044],
+  [45, "ProjectionProjectsDefaultThreadEnvMode", Migration0045],
+  [46, "ProjectionProjectFaviconPath", Migration0046],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

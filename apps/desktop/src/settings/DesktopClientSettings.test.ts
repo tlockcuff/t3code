@@ -54,8 +54,7 @@ const clientSettings: ClientSettings = {
   sidebarThreadPreviewCount: 6,
   sidebarUsageDrivers: [...DEFAULT_SIDEBAR_USAGE_DRIVERS],
   sidebarUsageDisplayMode: "used",
-  sidebarV2Enabled: false,
-  sidebarV2ConfiguredByUser: false,
+  legacySidebarEnabled: false,
   timestampFormat: "24-hour",
   wordWrap: true,
 };

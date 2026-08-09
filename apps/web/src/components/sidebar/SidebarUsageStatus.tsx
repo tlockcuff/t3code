@@ -184,7 +184,7 @@ export function SidebarUsageStatus() {
               "hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
               "outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring",
             )}
-            onClick={() => void navigate({ to: "/settings/usage" })}
+            onClick={() => void navigate({ to: "/usage" })}
           >
             <span className="min-w-0 truncate text-left">View usage details</span>
             {updatedLabel ? (

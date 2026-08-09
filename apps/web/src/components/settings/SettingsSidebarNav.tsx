@@ -11,8 +11,7 @@ import {
   ArchiveIcon,
   ArrowLeftIcon,
   BotIcon,
-  ChartColumnIcon,
-  FlaskConicalIcon,
+  FolderIcon,
   GitBranchIcon,
   KeyboardIcon,
   Link2Icon,
@@ -47,11 +46,7 @@ import {
 } from "./settingsSearch";
 
 /** Local fork paths that are not yet in the shared settings search catalog. */
-export type SettingsSectionPath =
-  | SettingsPath
-  | "/settings/skills"
-  | "/settings/mcp"
-  | "/settings/usage";
+export type SettingsSectionPath = SettingsPath | "/settings/skills" | "/settings/mcp";
 
 const SETTINGS_SECTION_ICONS: Readonly<
   Record<SettingsPath, ComponentType<{ className?: string }>>
@@ -59,10 +54,10 @@ const SETTINGS_SECTION_ICONS: Readonly<
   "/settings/general": Settings2Icon,
   "/settings/appearance": PaletteIcon,
   "/settings/keybindings": KeyboardIcon,
+  "/settings/projects": FolderIcon,
   "/settings/providers": BotIcon,
   "/settings/source-control": GitBranchIcon,
   "/settings/connections": Link2Icon,
-  "/settings/beta": FlaskConicalIcon,
   "/settings/archived": ArchiveIcon,
 };
 
@@ -87,13 +82,17 @@ export const SETTINGS_NAV_ITEMS: ReadonlyArray<{
     icon: KeyboardIcon,
   },
   {
+    label: SETTINGS_SECTION_LABELS["/settings/projects"],
+    to: "/settings/projects",
+    icon: FolderIcon,
+  },
+  {
     label: SETTINGS_SECTION_LABELS["/settings/providers"],
     to: "/settings/providers",
     icon: BotIcon,
   },
   { label: "Skills", to: "/settings/skills", icon: SparklesIcon },
   { label: "MCP", to: "/settings/mcp", icon: PlugIcon },
-  { label: "Usage", to: "/settings/usage", icon: ChartColumnIcon },
   {
     label: SETTINGS_SECTION_LABELS["/settings/source-control"],
     to: "/settings/source-control",
@@ -103,11 +102,6 @@ export const SETTINGS_NAV_ITEMS: ReadonlyArray<{
     label: SETTINGS_SECTION_LABELS["/settings/connections"],
     to: "/settings/connections",
     icon: Link2Icon,
-  },
-  {
-    label: SETTINGS_SECTION_LABELS["/settings/beta"],
-    to: "/settings/beta",
-    icon: FlaskConicalIcon,
   },
   {
     label: SETTINGS_SECTION_LABELS["/settings/archived"],
@@ -331,7 +325,9 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                 ))
               : SETTINGS_NAV_ITEMS.map((item) => {
                   const Icon = item.icon;
-                  const isActive = pathname === item.to;
+                  // Prefix match keeps the section active on nested routes
+                  // like /settings/projects/$projectKey.
+                  const isActive = pathname === item.to || pathname.startsWith(`${item.to}/`);
                   return (
                     <SidebarMenuItem key={item.to}>
                       <SidebarMenuButton
