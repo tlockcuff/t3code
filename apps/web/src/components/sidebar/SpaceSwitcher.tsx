@@ -30,7 +30,7 @@ export function deriveSpaceLabels(
  * to that server. Selecting a space filters the sidebar to projects carrying
  * that label; "All projects" clears the filter. A set-but-stale label (no
  * current project carries it) renders and behaves as "All projects" — see
- * SidebarV2 for the matching filter rule.
+ * Sidebar for the matching filter rule.
  */
 export function SpaceSwitcher({ className }: { className?: string }) {
   const projects = useProjects();

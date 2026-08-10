@@ -98,7 +98,7 @@ import { useThreadActions } from "../hooks/useThreadActions";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { openCommandPalette } from "../commandPaletteBus";
 import { startNewThreadFromContext } from "../lib/chatThreadActions";
-import { useClientSettings } from "../hooks/useSettings";
+import { useClientSettings, usePrimarySettings } from "../hooks/useSettings";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
@@ -532,6 +532,8 @@ const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
   projectCwdByKey: ReadonlyMap<string, string>;
   projectFaviconPathByKey: ReadonlyMap<string, string | null | undefined>;
   scopedProjectKeys: ReadonlySet<string> | null;
+  /** When set, only drafts for projects in this Space appear. */
+  spaceProjectKeys: ReadonlySet<string> | null;
   routeDraftId: string | null;
   onNavigateToDraft: (draftId: DraftId) => void;
 }) {
@@ -571,10 +573,11 @@ const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
       if (session.promotedTo != null) {
         continue;
       }
-      if (
-        props.scopedProjectKeys !== null &&
-        !props.scopedProjectKeys.has(`${session.environmentId}:${session.projectId}`)
-      ) {
+      const projectKey = `${session.environmentId}:${session.projectId}`;
+      if (props.spaceProjectKeys !== null && !props.spaceProjectKeys.has(projectKey)) {
+        continue;
+      }
+      if (props.scopedProjectKeys !== null && !props.scopedProjectKeys.has(projectKey)) {
         continue;
       }
       if (draftKey === props.routeDraftId) {
@@ -600,6 +603,7 @@ const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
     frozenActive,
     props.routeDraftId,
     props.scopedProjectKeys,
+    props.spaceProjectKeys,
   ]);
   const handleDiscard = useCallback(
     (draftId: DraftId) => {
@@ -1581,6 +1585,9 @@ export default function Sidebar() {
   const sidebarProjectSortOrder = useClientSettings((s) => s.sidebarProjectSortOrder);
   const timestampFormat = useClientSettings((s) => s.timestampFormat);
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
+  // Header SpaceSwitcher writes this. Scope the whole list to that label;
+  // a stale label (no loaded project carries it) behaves as "All projects".
+  const activeSpace = usePrimarySettings((s) => s.activeSpace);
   const {
     settleThread,
     unsettleThread,
@@ -1678,10 +1685,28 @@ export default function Sidebar() {
       ),
     [environments],
   );
+  // Space filter: the header switcher scopes the whole sidebar to one Space
+  // label. A stale label (set but no current project carries it) — and null —
+  // both mean "All", so visibleProjects falls back to every project.
+  const visibleProjects = useMemo(() => {
+    if (activeSpace === null) return projects;
+    const filtered = projects.filter((project) => project.space === activeSpace);
+    return filtered.length === 0 ? projects : filtered;
+  }, [activeSpace, projects]);
+  const spaceProjectKeys = useMemo(() => {
+    if (activeSpace === null) return null;
+    const keys = new Set(
+      projects
+        .filter((project) => project.space === activeSpace)
+        .map((project) => `${project.environmentId}:${project.id}`),
+    );
+    // Stale label → no keys → treat as unfiltered.
+    return keys.size === 0 ? null : keys;
+  }, [activeSpace, projects]);
   const orderedProjects = useMemo(
     () =>
       orderItemsByPreferredIds({
-        items: projects,
+        items: visibleProjects,
         preferredIds: projectOrder,
         getId: getProjectOrderKey,
         getPreferenceIds: (project) => [
@@ -1689,12 +1714,12 @@ export default function Sidebar() {
           legacyProjectCwdPreferenceKey(project.workspaceRoot),
         ],
       }),
-    [projectOrder, projects],
+    [projectOrder, visibleProjects],
   );
   const unsortedProjectGroups = useMemo(
     () =>
       buildSidebarProjectSnapshots({
-        projects: sidebarProjectSortOrder === "manual" ? orderedProjects : projects,
+        projects: sidebarProjectSortOrder === "manual" ? orderedProjects : visibleProjects,
         settings: projectGroupingSettings,
         primaryEnvironmentId,
         resolveEnvironmentLabel: (environmentId) => environmentLabelById.get(environmentId) ?? null,
@@ -1704,8 +1729,8 @@ export default function Sidebar() {
       orderedProjects,
       primaryEnvironmentId,
       projectGroupingSettings,
-      projects,
       sidebarProjectSortOrder,
+      visibleProjects,
     ],
   );
   const projectGroups = useMemo(
@@ -1824,10 +1849,11 @@ export default function Sidebar() {
       if (!composerDraftHasUserContent(store.draftsByThreadKey[draftKey])) {
         continue;
       }
-      if (
-        scopedProjectKeys !== null &&
-        !scopedProjectKeys.has(`${session.environmentId}:${session.projectId}`)
-      ) {
+      const projectKey = `${session.environmentId}:${session.projectId}`;
+      if (spaceProjectKeys !== null && !spaceProjectKeys.has(projectKey)) {
+        continue;
+      }
+      if (scopedProjectKeys !== null && !scopedProjectKeys.has(projectKey)) {
         continue;
       }
       count += 1;
@@ -1838,7 +1864,7 @@ export default function Sidebar() {
   // hidden now, and bulk actions must never count or touch invisible rows.
   useEffect(() => {
     clearSelection();
-  }, [clearSelection, projectScopeKey]);
+  }, [activeSpace, clearSelection, projectScopeKey]);
 
   const handleProjectSettings = useCallback(
     (event: ReactMouseEvent<HTMLButtonElement>, projectGroup: SidebarProjectSnapshot) => {
@@ -1876,12 +1902,15 @@ export default function Sidebar() {
     // memo exactly at the next wake boundary.
     void snoozeWakeTick;
     const preciseNow = new Date().toISOString();
-    const visible = threads.filter(
-      (thread) =>
-        thread.archivedAt === null &&
-        (scopedProjectKeys === null ||
-          scopedProjectKeys.has(`${thread.environmentId}:${thread.projectId}`)),
-    );
+    const visible = threads.filter((thread) => {
+      if (thread.archivedAt !== null) return false;
+      const projectKey = `${thread.environmentId}:${thread.projectId}`;
+      // A thread whose project is filtered out by the active Space must not
+      // appear even when "All projects" is selected for the project scope menu.
+      if (spaceProjectKeys !== null && !spaceProjectKeys.has(projectKey)) return false;
+      if (scopedProjectKeys !== null && !scopedProjectKeys.has(projectKey)) return false;
+      return true;
+    });
     const pinned: EnvironmentThreadShell[] = [];
     const active: EnvironmentThreadShell[] = [];
     const snoozed: EnvironmentThreadShell[] = [];
@@ -1953,6 +1982,7 @@ export default function Sidebar() {
     scopedProjectKeys,
     serverConfigs,
     snoozeWakeTick,
+    spaceProjectKeys,
     threads,
   ]);
 
@@ -3521,6 +3551,7 @@ export default function Sidebar() {
                       projectCwdByKey={projectCwdByKey}
                       projectFaviconPathByKey={projectFaviconPathByKey}
                       scopedProjectKeys={scopedProjectKeys}
+                      spaceProjectKeys={spaceProjectKeys}
                       routeDraftId={routeDraftIdForRows}
                       onNavigateToDraft={navigateToDraft}
                     />,
