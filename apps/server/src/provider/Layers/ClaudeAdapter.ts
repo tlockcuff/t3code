@@ -3689,7 +3689,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         const failures = exit.cause.reasons.flatMap((reason) =>
           Cause.isFailReason(reason) ? [reason.error] : [],
         );
-        const message = failures[0]?.detail ?? "Claude runtime stream failed.";
+        // Prefer typed Fail.detail; fall back to pretty/defect text so a Die
+        // (e.g. ReferenceError) is not reported as an opaque stream failure.
+        const message =
+          failures[0]?.detail ??
+          normalizeClaudeStreamMessages(exit.cause)[0] ??
+          "Claude runtime stream failed.";
         yield* emitRuntimeError(context, message, {
           failureCount: failures.length,
           failureTags: failures.map((failure) => failure._tag),

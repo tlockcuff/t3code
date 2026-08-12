@@ -1,4 +1,4 @@
-export const MODEL_PRICING_VERSION = "2026-07-16";
+export const MODEL_PRICING_VERSION = "2026-08-12";
 
 export type ModelPricingRates = {
   readonly inputPerMTok: number;
@@ -115,6 +115,37 @@ const MODEL_RATES: ReadonlyArray<{ readonly match: RegExp; readonly rates: Model
       outputPerMTok: 10,
       cacheReadPerMTok: 0.125,
       cacheWritePerMTok: 1.25,
+    },
+  },
+  {
+    // grok-4.6 Fast / Priority is 2× the base $2 / $6 card.
+    match: /grok-4\.6-fast|grok-4-6-fast/i,
+    rates: {
+      inputPerMTok: 4,
+      outputPerMTok: 12,
+      cacheReadPerMTok: 1,
+      cacheWritePerMTok: 4,
+    },
+  },
+  {
+    // grok-4.6 — docs.x.ai 2026-08: $2 / $6, cached input $0.50.
+    match: /grok-4\.6|grok-4-6/i,
+    rates: {
+      inputPerMTok: 2,
+      outputPerMTok: 6,
+      cacheReadPerMTok: 0.5,
+      cacheWritePerMTok: 2,
+      fastMultiplier: 2,
+    },
+  },
+  {
+    // grok-4.5 — $2 / $6, cached input $0.30.
+    match: /grok-4\.5|grok-4-5/i,
+    rates: {
+      inputPerMTok: 2,
+      outputPerMTok: 6,
+      cacheReadPerMTok: 0.3,
+      cacheWritePerMTok: 2,
     },
   },
   {

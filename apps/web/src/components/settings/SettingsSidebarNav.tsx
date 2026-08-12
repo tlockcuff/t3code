@@ -80,11 +80,6 @@ export const SETTINGS_NAV_ITEMS: ReadonlyArray<{
     icon: KeyboardIcon,
   },
   {
-    label: SETTINGS_SECTION_LABELS["/settings/projects"],
-    to: "/settings/projects",
-    icon: FolderIcon,
-  },
-  {
     label: SETTINGS_SECTION_LABELS["/settings/providers"],
     to: "/settings/providers",
     icon: BotIcon,

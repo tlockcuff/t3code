@@ -12,6 +12,10 @@ import {
   type ThreadId,
   TurnId,
 } from "@t3tools/contracts";
+import {
+  getModelSelectionBooleanOptionValue,
+  getModelSelectionStringOptionValue,
+} from "@t3tools/shared/model";
 import * as Crypto from "effect/Crypto";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -56,7 +60,11 @@ import { makeAcpNativeLoggerFactory } from "../acp/AcpNativeLogging.ts";
 import {
   applyGrokAcpModelSelection,
   currentGrokModelIdFromSessionSetup,
+  GROK_EFFORT_OPTION_ID,
+  GROK_FAST_MODE_OPTION_ID,
   makeGrokAcpRuntime,
+  normalizeGrokEffort,
+  normalizeGrokFastMode,
   resolveGrokAcpBaseModelId,
 } from "../acp/GrokAcpSupport.ts";
 import {
@@ -117,6 +125,10 @@ interface GrokSessionContext {
    * continues it, and only the last remaining prompt settles the turn. */
   promptsInFlight: number;
   currentModelId: string | undefined;
+  /** Last applied Grok reasoning effort (`/effort` / `_meta.reasoningEffort`). */
+  currentEffort: string | undefined;
+  /** Last applied Grok 4.6 Fast Mode (`_meta.fastMode`). */
+  currentFastMode: boolean | undefined;
   stopped: boolean;
 }
 
@@ -738,13 +750,22 @@ export function makeGrokAdapter(grokSettings: GrokSettings, options?: GrokAdapte
           const requestedStartModelId = grokModelSelection?.model
             ? resolveGrokAcpBaseModelId(grokModelSelection.model)
             : undefined;
-          const boundModelId = yield* applyGrokAcpModelSelection({
+          const requestedStartEffort = normalizeGrokEffort(
+            getModelSelectionStringOptionValue(grokModelSelection, GROK_EFFORT_OPTION_ID),
+          );
+          const requestedStartFastMode = normalizeGrokFastMode(
+            getModelSelectionBooleanOptionValue(grokModelSelection, GROK_FAST_MODE_OPTION_ID),
+          );
+          const boundSelection = yield* applyGrokAcpModelSelection({
             runtime: acp,
             currentModelId: currentGrokModelIdFromSessionSetup(started.sessionSetupResult),
             requestedModelId: requestedStartModelId,
+            requestedEffort: requestedStartEffort,
+            requestedFastMode: requestedStartFastMode,
             mapError: (cause) =>
               mapAcpToAdapterError(PROVIDER, input.threadId, "session/set_model", cause),
           });
+          const boundModelId = boundSelection.modelId;
 
           const now = yield* nowIso;
           const session: ProviderSession = {
@@ -778,6 +799,8 @@ export function makeGrokAdapter(grokSettings: GrokSettings, options?: GrokAdapte
             interruptedTurnIds: new Set(),
             promptsInFlight: 0,
             currentModelId: boundModelId,
+            currentEffort: boundSelection.effort,
+            currentFastMode: boundSelection.fastMode,
             stopped: false,
           };
 
@@ -942,13 +965,26 @@ export function makeGrokAdapter(grokSettings: GrokSettings, options?: GrokAdapte
               const requestedTurnModelId = turnModelSelection?.model
                 ? resolveGrokAcpBaseModelId(turnModelSelection.model)
                 : undefined;
-              const currentModelId = yield* applyGrokAcpModelSelection({
+              const requestedTurnEffort = normalizeGrokEffort(
+                getModelSelectionStringOptionValue(turnModelSelection, GROK_EFFORT_OPTION_ID),
+              );
+              const requestedTurnFastMode = normalizeGrokFastMode(
+                getModelSelectionBooleanOptionValue(turnModelSelection, GROK_FAST_MODE_OPTION_ID),
+              );
+              const appliedSelection = yield* applyGrokAcpModelSelection({
                 runtime: ctx.acp,
                 currentModelId: ctx.currentModelId,
+                currentEffort: ctx.currentEffort,
+                currentFastMode: ctx.currentFastMode,
                 requestedModelId: requestedTurnModelId,
+                requestedEffort: requestedTurnEffort,
+                requestedFastMode: requestedTurnFastMode,
                 mapError: (cause) =>
                   mapAcpToAdapterError(PROVIDER, input.threadId, "session/set_model", cause),
               });
+              const currentModelId = appliedSelection.modelId;
+              ctx.currentEffort = appliedSelection.effort;
+              ctx.currentFastMode = appliedSelection.fastMode;
 
               const text = input.input?.trim();
               const imagePromptParts = yield* Effect.forEach(

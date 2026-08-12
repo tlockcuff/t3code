@@ -87,4 +87,17 @@ describe("estimateCostUsd", () => {
       estimateCostUsd({ model: "claude-opus-4-1-20250805", inputTokens: 1_000_000 }),
     ).toBeCloseTo(15, 6);
   });
+
+  it("prices grok-4.6 at $2 / $6 and the fast variant at 2×", () => {
+    expect(estimateCostUsd({ model: "grok-4.6", inputTokens: 1_000_000 })).toBeCloseTo(2, 6);
+    expect(estimateCostUsd({ model: "grok-4.6", outputTokens: 1_000_000 })).toBeCloseTo(6, 6);
+    expect(estimateCostUsd({ model: "grok-4.6", cachedInputTokens: 1_000_000 })).toBeCloseTo(
+      0.5,
+      6,
+    );
+    expect(estimateCostUsd({ model: "grok-4.6-fast", inputTokens: 1_000_000 })).toBeCloseTo(4, 6);
+    expect(
+      estimateCostUsd({ model: "grok-4.6", inputTokens: 1_000_000, isFast: true }),
+    ).toBeCloseTo(4, 6);
+  });
 });

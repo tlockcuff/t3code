@@ -6,9 +6,111 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { GrokSettings } from "@t3tools/contracts";
 
-import { buildInitialGrokProviderSnapshot, checkGrokProviderStatus } from "./GrokProvider.ts";
+import {
+  buildGrokCapabilitiesFromModelMeta,
+  buildInitialGrokProviderSnapshot,
+  checkGrokProviderStatus,
+} from "./GrokProvider.ts";
 
 const decodeGrokSettings = Schema.decodeSync(GrokSettings);
+
+describe("buildGrokCapabilitiesFromModelMeta", () => {
+  it("maps Grok ACP reasoningEfforts into the effort select option", () => {
+    const capabilities = buildGrokCapabilitiesFromModelMeta({
+      supportsReasoningEffort: true,
+      reasoningEffort: "xhigh",
+      reasoningEfforts: [
+        {
+          id: "xhigh",
+          value: "xhigh",
+          label: "Extra High Effort",
+          default: true,
+        },
+        {
+          id: "high",
+          value: "high",
+          label: "High Effort",
+          default: true,
+        },
+        {
+          id: "medium",
+          value: "medium",
+          label: "Medium Effort",
+          default: false,
+        },
+        {
+          id: "low",
+          value: "low",
+          label: "Low Effort",
+          default: false,
+        },
+      ],
+    });
+
+    const effort = capabilities.optionDescriptors.find((descriptor) => descriptor.id === "effort");
+    expect(effort).toMatchObject({
+      id: "effort",
+      label: "Effort",
+      type: "select",
+      currentValue: "xhigh",
+    });
+    expect(effort?.type === "select" ? effort.options.map((option) => option.id) : []).toEqual([
+      "xhigh",
+      "high",
+      "medium",
+      "low",
+    ]);
+    expect(
+      effort?.type === "select"
+        ? effort.options.find((option) => option.id === "xhigh")?.isDefault
+        : undefined,
+    ).toBe(true);
+    expect(
+      effort?.type === "select"
+        ? effort.options.find((option) => option.id === "high")?.isDefault
+        : undefined,
+    ).toBeUndefined();
+  });
+
+  it("adds Fast Mode for grok-4.6 and honors an explicit meta opt-out", () => {
+    const grok46 = buildGrokCapabilitiesFromModelMeta(
+      {
+        supportsReasoningEffort: true,
+        reasoningEfforts: [{ id: "high", value: "high", label: "High Effort", default: true }],
+      },
+      "grok-4.6",
+    );
+    expect(grok46.optionDescriptors.some((descriptor) => descriptor.id === "fastMode")).toBe(true);
+
+    const grok45 = buildGrokCapabilitiesFromModelMeta(
+      {
+        supportsReasoningEffort: true,
+        reasoningEfforts: [{ id: "high", value: "high", label: "High Effort", default: true }],
+      },
+      "grok-4.5",
+    );
+    expect(grok45.optionDescriptors.some((descriptor) => descriptor.id === "fastMode")).toBe(false);
+
+    const optedOut = buildGrokCapabilitiesFromModelMeta(
+      {
+        supportsReasoningEffort: true,
+        supportsFastMode: false,
+        reasoningEfforts: [{ id: "high", value: "high", label: "High Effort", default: true }],
+      },
+      "grok-4.6",
+    );
+    expect(optedOut.optionDescriptors.some((descriptor) => descriptor.id === "fastMode")).toBe(
+      false,
+    );
+  });
+
+  it("returns empty capabilities when effort is not advertised", () => {
+    expect(buildGrokCapabilitiesFromModelMeta(undefined).optionDescriptors).toEqual([]);
+    expect(
+      buildGrokCapabilitiesFromModelMeta({ supportsReasoningEffort: false }).optionDescriptors,
+    ).toEqual([]);
+  });
+});
 
 describe("buildInitialGrokProviderSnapshot", () => {
   it.effect("returns a disabled snapshot when settings.enabled is false", () =>
@@ -23,7 +125,7 @@ describe("buildInitialGrokProviderSnapshot", () => {
     }),
   );
 
-  it.effect("returns a pending snapshot by default", () =>
+  it.effect("returns a pending snapshot by default with effort options on built-in models", () =>
     Effect.gen(function* () {
       const snapshot = yield* buildInitialGrokProviderSnapshot(decodeGrokSettings({}));
       expect(snapshot.enabled).toBe(true);
@@ -32,6 +134,25 @@ describe("buildInitialGrokProviderSnapshot", () => {
       expect(snapshot.version).toBeNull();
       expect(snapshot.message).toContain("Checking Grok");
       expect(snapshot.requiresNewThreadForModelChange).toBe(true);
+      expect(snapshot.models.map((model) => model.slug)).toEqual(["grok-4.6", "grok-4.5"]);
+      const grok46 = snapshot.models.find((model) => model.slug === "grok-4.6");
+      const effort = grok46?.capabilities.optionDescriptors.find(
+        (descriptor) => descriptor.id === "effort",
+      );
+      expect(effort?.type).toBe("select");
+      expect(effort?.type === "select" ? effort.options.map((option) => option.id) : []).toEqual([
+        "xhigh",
+        "high",
+        "medium",
+        "low",
+      ]);
+      expect(
+        grok46?.capabilities.optionDescriptors.some((descriptor) => descriptor.id === "fastMode"),
+      ).toBe(true);
+      const grok45 = snapshot.models.find((model) => model.slug === "grok-4.5");
+      expect(
+        grok45?.capabilities.optionDescriptors.some((descriptor) => descriptor.id === "fastMode"),
+      ).toBe(false);
     }),
   );
 });
@@ -103,7 +224,7 @@ it.layer(NodeServices.layer)("checkGrokProviderStatus", (it) => {
 
       expect(snapshot.status).toBe("error");
       expect(snapshot.installed).toBe(true);
-      expect(snapshot.models.map((model) => model.slug)).toEqual(["grok-build"]);
+      expect(snapshot.models.map((model) => model.slug)).toEqual(["grok-4.6", "grok-4.5"]);
       expect(snapshot.message).toContain("ACP startup failed");
     }),
   );

@@ -278,18 +278,65 @@ function modeState(): AcpSchema.SessionModeState {
   };
 }
 
+let currentReasoningEffort = "xhigh";
+
 const grokAcpModels: ReadonlyArray<AcpSchema.ModelInfo> = [
-  { modelId: "grok-build", name: "Grok Build" },
+  {
+    modelId: "grok-4.6",
+    name: "Grok 4.6",
+    _meta: {
+      supportsReasoningEffort: true,
+      reasoningEffort: "xhigh",
+      reasoningEfforts: [
+        {
+          id: "xhigh",
+          value: "xhigh",
+          label: "Extra High Effort",
+          default: true,
+        },
+        { id: "high", value: "high", label: "High Effort", default: false },
+        { id: "medium", value: "medium", label: "Medium Effort", default: false },
+        { id: "low", value: "low", label: "Low Effort", default: false },
+      ],
+    },
+  },
+  {
+    modelId: "grok-4.5",
+    name: "Grok 4.5",
+    _meta: {
+      supportsReasoningEffort: true,
+      reasoningEffort: "high",
+      reasoningEfforts: [
+        { id: "high", value: "high", label: "High Effort", default: true },
+        { id: "medium", value: "medium", label: "Medium Effort", default: false },
+        { id: "low", value: "low", label: "Low Effort", default: false },
+      ],
+    },
+  },
   { modelId: "grok-mock-alt", name: "Grok Mock Alt" },
 ];
 
 function modelState(): AcpSchema.SessionModelState {
   const modelId = grokAcpModels.some((model) => model.modelId === currentModelId)
     ? currentModelId
-    : "grok-build";
+    : "grok-4.6";
   return {
     currentModelId: modelId,
-    availableModels: grokAcpModels,
+    availableModels: grokAcpModels.map((model) => {
+      if (!model._meta || typeof model._meta !== "object") {
+        return model;
+      }
+      if (model.modelId !== modelId) {
+        return model;
+      }
+      return {
+        ...model,
+        _meta: {
+          ...model._meta,
+          reasoningEffort: currentReasoningEffort,
+        },
+      };
+    }),
   };
 }
 
@@ -392,6 +439,16 @@ const program = Effect.gen(function* () {
         );
       }
       currentModelId = request.modelId;
+      const meta = request._meta;
+      const effortFromMeta =
+        meta && typeof meta === "object" && !Array.isArray(meta)
+          ? typeof (meta as { reasoningEffort?: unknown }).reasoningEffort === "string"
+            ? (meta as { reasoningEffort: string }).reasoningEffort.trim().toLowerCase()
+            : undefined
+          : undefined;
+      if (effortFromMeta) {
+        currentReasoningEffort = effortFromMeta;
+      }
       return {};
     }),
   );

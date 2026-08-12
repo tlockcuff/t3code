@@ -2,7 +2,8 @@
  * Model rate lookup and cost arithmetic.
  *
  * Rates come from LiteLLM's `model_prices_and_context_window.json`, the same
- * table `ccusage` prices against. Everything here is pure: fetching and caching
+ * table `ccusage` prices against, plus a small local fill-in for models that
+ * catalog has not published yet. Everything here is pure: fetching and caching
  * the table lives in `UsageService`.
  *
  * @module usagePricing
@@ -26,6 +27,44 @@ export interface ModelRate {
 
 export type RateTable = ReadonlyMap<string, ModelRate>;
 
+/** USD / 1M tokens → the per-token rates `ModelRate` stores. */
+function rateFromPerMillion(
+  inputPerMTok: number,
+  outputPerMTok: number,
+  cacheReadPerMTok: number,
+  cacheWritePerMTok: number = inputPerMTok,
+): ModelRate {
+  return {
+    inputCostPerToken: inputPerMTok / 1_000_000,
+    outputCostPerToken: outputPerMTok / 1_000_000,
+    cacheReadCostPerToken: cacheReadPerMTok / 1_000_000,
+    cacheCreationCostPerToken: cacheWritePerMTok / 1_000_000,
+  };
+}
+
+/**
+ * Official rates for models LiteLLM has not published yet.
+ *
+ * Applied only as a fill-in: a LiteLLM entry for the same name wins, so we
+ * stop carrying the override the moment the catalog catches up. Price at the
+ * short-context / standard tier — transcripts do not record long-context or
+ * priority/fast service tiers.
+ *
+ * grok-4.6: https://docs.x.ai/developers/models/grok-4.6 (2026-08-12)
+ * Fast variant is 2× (xAI Priority Processing / announced Grok 4.6 Fast).
+ */
+const LOCAL_RATES: ReadonlyArray<readonly [string, ModelRate]> = [
+  ["grok-4.6", rateFromPerMillion(2, 6, 0.5)],
+  ["grok-4.6-fast", rateFromPerMillion(4, 12, 1)],
+];
+
+function applyLocalRates(table: Map<string, ModelRate>): RateTable {
+  for (const [name, rate] of LOCAL_RATES) {
+    if (!table.has(name)) table.set(name, rate);
+  }
+  return table;
+}
+
 /** Raw shape of one LiteLLM entry, narrowed to the fields we read. */
 interface LiteLlmEntry {
   readonly input_cost_per_token?: unknown;
@@ -47,7 +86,7 @@ function finiteNumber(value: unknown): number | null {
  */
 export function parseRateTable(document: unknown): RateTable {
   const table = new Map<string, ModelRate>();
-  if (typeof document !== "object" || document === null) return table;
+  if (typeof document !== "object" || document === null) return applyLocalRates(table);
 
   for (const [name, raw] of Object.entries(document as Record<string, unknown>)) {
     if (typeof raw !== "object" || raw === null) continue;
@@ -66,7 +105,7 @@ export function parseRateTable(document: unknown): RateTable {
       cacheCreationCostPerToken: finiteNumber(entry.cache_creation_input_token_cost) ?? input,
     });
   }
-  return table;
+  return applyLocalRates(table);
 }
 
 /**

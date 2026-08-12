@@ -18,6 +18,8 @@ import { createModelCapabilities } from "@t3tools/shared/model";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 
 import {
+  buildBooleanOptionDescriptor,
+  buildSelectOptionDescriptor,
   buildServerProvider,
   isCommandMissingCause,
   parseGenericCliVersion,
@@ -30,7 +32,12 @@ import {
   enrichProviderSnapshotWithVersionAdvisory,
   type ProviderMaintenanceCapabilities,
 } from "../providerMaintenance.ts";
-import { makeGrokAcpRuntime, resolveGrokAcpBaseModelId } from "../acp/GrokAcpSupport.ts";
+import {
+  GROK_EFFORT_OPTION_ID,
+  GROK_FAST_MODE_OPTION_ID,
+  makeGrokAcpRuntime,
+  resolveGrokAcpBaseModelId,
+} from "../acp/GrokAcpSupport.ts";
 
 const GROK_PRESENTATION = {
   displayName: "Grok",
@@ -38,21 +45,160 @@ const GROK_PRESENTATION = {
   showInteractionModeToggle: false,
   requiresNewThreadForModelChange: true,
 } as const;
-const EMPTY_CAPABILITIES: ModelCapabilities = createModelCapabilities({
-  optionDescriptors: [],
-});
 
 const VERSION_PROBE_TIMEOUT_MS = 4_000;
 const GROK_ACP_MODEL_DISCOVERY_TIMEOUT_MS = 15_000;
 
+/** Fallback effort catalog when ACP model `_meta` is unavailable. */
+const GROK_4_6_EFFORT_OPTIONS = [
+  { value: "xhigh", label: "Extra High", isDefault: true },
+  { value: "high", label: "High" },
+  { value: "medium", label: "Medium" },
+  { value: "low", label: "Low" },
+] as const;
+
+const GROK_4_5_EFFORT_OPTIONS = [
+  { value: "high", label: "High", isDefault: true },
+  { value: "medium", label: "Medium" },
+  { value: "low", label: "Low" },
+] as const;
+
+function grokModelSupportsFastMode(
+  slug: string | undefined,
+  meta?: Record<string, unknown>,
+): boolean {
+  const advertised = readBoolean(meta?.supportsFastMode) ?? readBoolean(meta?.supports_fast_mode);
+  if (advertised !== undefined) return advertised;
+  return slug === "grok-4.6" || Boolean(slug?.startsWith("grok-4.6"));
+}
+
+function buildGrokCapabilities(
+  options: ReadonlyArray<{ value: string; label: string; isDefault?: boolean }>,
+  includeFastMode: boolean,
+): ModelCapabilities {
+  const optionDescriptors = [];
+  if (options.length > 0) {
+    optionDescriptors.push(
+      buildSelectOptionDescriptor({
+        id: GROK_EFFORT_OPTION_ID,
+        label: "Effort",
+        options,
+      }),
+    );
+  }
+  if (includeFastMode) {
+    optionDescriptors.push(
+      buildBooleanOptionDescriptor({
+        id: GROK_FAST_MODE_OPTION_ID,
+        label: "Fast Mode",
+      }),
+    );
+  }
+  return createModelCapabilities({ optionDescriptors });
+}
+
+const GROK_4_6_CAPABILITIES = buildGrokCapabilities(GROK_4_6_EFFORT_OPTIONS, true);
+const GROK_4_5_CAPABILITIES = buildGrokCapabilities(GROK_4_5_EFFORT_OPTIONS, false);
+const EMPTY_CAPABILITIES: ModelCapabilities = createModelCapabilities({
+  optionDescriptors: [],
+});
+
 const GROK_BUILT_IN_MODELS: ReadonlyArray<ServerProviderModel> = [
   {
-    slug: "grok-build",
-    name: "Grok Build",
+    slug: "grok-4.6",
+    name: "Grok 4.6",
     isCustom: false,
-    capabilities: EMPTY_CAPABILITIES,
+    capabilities: GROK_4_6_CAPABILITIES,
+  },
+  {
+    slug: "grok-4.5",
+    name: "Grok 4.5",
+    isCustom: false,
+    capabilities: GROK_4_5_CAPABILITIES,
   },
 ];
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function readString(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function readBoolean(value: unknown): boolean | undefined {
+  return typeof value === "boolean" ? value : undefined;
+}
+
+/**
+ * Builds effort + fast-mode capabilities from Grok ACP model `_meta`.
+ * Returns empty capabilities when the model does not advertise effort support
+ * so the caller can fall back to the built-in catalog for that slug.
+ */
+export function buildGrokCapabilitiesFromModelMeta(
+  meta: unknown,
+  slug?: string,
+): ModelCapabilities {
+  if (!isRecord(meta)) {
+    return EMPTY_CAPABILITIES;
+  }
+
+  const includeFastMode = grokModelSupportsFastMode(slug, meta);
+  const supportsEffort =
+    readBoolean(meta.supportsReasoningEffort) ?? readBoolean(meta.supports_reasoning_effort);
+  const effortsRaw = meta.reasoningEfforts ?? meta.reasoning_efforts;
+  if (!Array.isArray(effortsRaw) || effortsRaw.length === 0) {
+    return supportsEffort === true
+      ? buildGrokCapabilities(GROK_4_6_EFFORT_OPTIONS, includeFastMode)
+      : EMPTY_CAPABILITIES;
+  }
+
+  const currentEffort =
+    readString(meta.reasoningEffort)?.toLowerCase() ??
+    readString(meta.reasoning_effort)?.toLowerCase();
+
+  const options: Array<{ value: string; label: string; isDefault?: boolean }> = [];
+  const seen = new Set<string>();
+  for (const entry of effortsRaw) {
+    if (!isRecord(entry)) continue;
+    const value = readString(entry.value)?.toLowerCase() ?? readString(entry.id)?.toLowerCase();
+    if (!value || seen.has(value)) continue;
+    seen.add(value);
+    const label = readString(entry.label) ?? value;
+    const isDefault =
+      entry.default === true || (currentEffort !== undefined && value === currentEffort);
+    options.push(
+      isDefault
+        ? { value, label: label.replace(/\s+Effort$/i, ""), isDefault: true }
+        : { value, label: label.replace(/\s+Effort$/i, "") },
+    );
+  }
+
+  if (options.length === 0) {
+    return EMPTY_CAPABILITIES;
+  }
+
+  // Prefer the agent's current effort as the sole default when multiple
+  // entries are marked default:true (Grok 4.6 currently does this).
+  const effortOptions =
+    currentEffort && options.some((option) => option.value === currentEffort)
+      ? options.map((option) =>
+          option.value === currentEffort
+            ? { value: option.value, label: option.label, isDefault: true }
+            : { value: option.value, label: option.label },
+        )
+      : options;
+
+  return buildGrokCapabilities(effortOptions, includeFastMode);
+}
+
+function capabilitiesForBuiltInGrokSlug(slug: string): ModelCapabilities {
+  if (slug === "grok-4.5") return GROK_4_5_CAPABILITIES;
+  if (slug === "grok-4.6") return GROK_4_6_CAPABILITIES;
+  return GROK_4_6_CAPABILITIES;
+}
 
 export function buildInitialGrokProviderSnapshot(
   grokSettings: GrokSettings,
@@ -97,7 +243,9 @@ function grokModelsFromSettings(
   customModels: ReadonlyArray<string> | undefined,
   builtInModels: ReadonlyArray<ServerProviderModel> = GROK_BUILT_IN_MODELS,
 ): ReadonlyArray<ServerProviderModel> {
-  return providerModelsFromSettings(builtInModels, customModels ?? [], EMPTY_CAPABILITIES);
+  // Custom models inherit the frontier effort catalog; discovered models carry
+  // their own capabilities from ACP `_meta`.
+  return providerModelsFromSettings(builtInModels, customModels ?? [], GROK_4_6_CAPABILITIES);
 }
 
 function buildGrokDiscoveredModelsFromSessionModelState(
@@ -114,11 +262,16 @@ function buildGrokDiscoveredModelsFromSessionModelState(
         return undefined;
       }
       seen.add(slug);
+      const metaCapabilities = buildGrokCapabilitiesFromModelMeta(model._meta, slug);
+      const capabilities =
+        metaCapabilities.optionDescriptors.length > 0
+          ? metaCapabilities
+          : capabilitiesForBuiltInGrokSlug(slug);
       return {
         slug,
         name: model.name.trim() || slug,
         isCustom: false,
-        capabilities: EMPTY_CAPABILITIES,
+        capabilities,
       };
     })
     .filter((model): model is ServerProviderModel => model !== undefined);

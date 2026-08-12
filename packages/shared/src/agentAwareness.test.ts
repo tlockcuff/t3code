@@ -29,7 +29,7 @@ function thread(
   | "updatedAt"
   | "hasPendingApprovals"
   | "hasPendingUserInput"
-  | "hasRunningSubagents"
+  | "backgroundLiveness"
 > {
   return {
     id: "thread-1" as ThreadId,
@@ -40,7 +40,7 @@ function thread(
     updatedAt: NOW,
     hasPendingApprovals: false,
     hasPendingUserInput: false,
-    hasRunningSubagents: false,
+    backgroundLiveness: null,
     ...overrides,
   };
 }
@@ -104,12 +104,12 @@ describe("projectThreadAwareness", () => {
     });
   });
 
-  it("projects running subagents as working even when the main session is ready", () => {
+  it("projects background liveness as working even when the main session is ready", () => {
     const state = projectThreadAwareness({
       environmentId: "env-1" as EnvironmentId,
       project,
       thread: thread({
-        hasRunningSubagents: true,
+        backgroundLiveness: "working",
         session: {
           threadId: "thread-1" as ThreadId,
           status: "ready",

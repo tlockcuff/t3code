@@ -188,6 +188,136 @@ it.layer(grokAdapterTestLayer)("GrokAdapterLive", (it) => {
     }),
   );
 
+  it.effect("forwards Grok effort through session/set_model _meta.reasoningEffort", () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("grok-effort-set-model");
+      const tempDir = yield* Effect.promise(() =>
+        NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "grok-adapter-effort-")),
+      );
+      const requestLogPath = NodePath.join(tempDir, "requests.ndjson");
+      const wrapperPath = yield* Effect.promise(() =>
+        makeMockGrokWrapper({
+          T3_ACP_REQUEST_LOG_PATH: requestLogPath,
+        }),
+      );
+      const adapter = yield* makeTestAdapter(wrapperPath);
+
+      yield* adapter.startSession({
+        threadId,
+        provider: ProviderDriverKind.make("grok"),
+        cwd: process.cwd(),
+        runtimeMode: "full-access",
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("grok"),
+          model: "grok-4.6",
+          options: [{ id: "effort", value: "low" }],
+        },
+      });
+
+      yield* adapter.sendTurn({
+        threadId,
+        input: "use low effort",
+        attachments: [],
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("grok"),
+          model: "grok-4.6",
+          options: [{ id: "effort", value: "medium" }],
+        },
+      });
+
+      yield* waitForFileContent(requestLogPath, 80, '"method":"session/prompt"');
+      const requests = yield* Effect.promise(() => readJsonLines(requestLogPath));
+      const setModelRequests = requests.filter((request) => request.method === "session/set_model");
+      assert.isAtLeast(setModelRequests.length, 2);
+
+      const startEffortRequest = setModelRequests.find((request) => {
+        const params = request.params as
+          | { modelId?: string; _meta?: { reasoningEffort?: string } }
+          | undefined;
+        return params?.modelId === "grok-4.6" && params._meta?.reasoningEffort === "low";
+      });
+      assert.isDefined(startEffortRequest);
+
+      const turnEffortRequest = setModelRequests.find((request) => {
+        const params = request.params as
+          | { modelId?: string; _meta?: { reasoningEffort?: string } }
+          | undefined;
+        return params?.modelId === "grok-4.6" && params._meta?.reasoningEffort === "medium";
+      });
+      assert.isDefined(turnEffortRequest);
+
+      yield* adapter.stopSession(threadId);
+    }),
+  );
+
+  it.effect("forwards Grok fast mode through session/set_model _meta.fastMode", () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("grok-fast-mode-set-model");
+      const tempDir = yield* Effect.promise(() =>
+        NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "grok-adapter-fast-")),
+      );
+      const requestLogPath = NodePath.join(tempDir, "requests.ndjson");
+      const wrapperPath = yield* Effect.promise(() =>
+        makeMockGrokWrapper({
+          T3_ACP_REQUEST_LOG_PATH: requestLogPath,
+        }),
+      );
+      const adapter = yield* makeTestAdapter(wrapperPath);
+
+      yield* adapter.startSession({
+        threadId,
+        provider: ProviderDriverKind.make("grok"),
+        cwd: process.cwd(),
+        runtimeMode: "full-access",
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("grok"),
+          model: "grok-4.6",
+          options: [
+            { id: "effort", value: "low" },
+            { id: "fastMode", value: true },
+          ],
+        },
+      });
+
+      yield* adapter.sendTurn({
+        threadId,
+        input: "use fast mode",
+        attachments: [],
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("grok"),
+          model: "grok-4.6",
+          options: [
+            { id: "effort", value: "low" },
+            { id: "fastMode", value: false },
+          ],
+        },
+      });
+
+      yield* waitForFileContent(requestLogPath, 80, '"method":"session/prompt"');
+      const requests = yield* Effect.promise(() => readJsonLines(requestLogPath));
+      const setModelRequests = requests.filter((request) => request.method === "session/set_model");
+      assert.isAtLeast(setModelRequests.length, 2);
+
+      const startFastRequest = setModelRequests.find((request) => {
+        const params = request.params as
+          | { modelId?: string; _meta?: { fastMode?: boolean } }
+          | undefined;
+        return params?.modelId === "grok-4.6" && params._meta?.fastMode === true;
+      });
+      assert.isDefined(startFastRequest);
+
+      const turnFastOffRequest = setModelRequests.find((request) => {
+        const params = request.params as
+          | { modelId?: string; _meta?: { fastMode?: boolean } }
+          | undefined;
+        return params?.modelId === "grok-4.6" && params._meta?.fastMode === false;
+      });
+      assert.isDefined(turnFastOffRequest);
+
+      yield* adapter.stopSession(threadId);
+    }),
+  );
+
   it.effect("closes the ACP child process when a session stops", () =>
     Effect.gen(function* () {
       const threadId = ThreadId.make("grok-stop-session-close");

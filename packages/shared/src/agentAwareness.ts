@@ -40,7 +40,7 @@ export interface ProjectThreadAwarenessInput {
     | "updatedAt"
     | "hasPendingApprovals"
     | "hasPendingUserInput"
-    | "hasRunningSubagents"
+    | "backgroundLiveness"
   >;
 }
 
@@ -90,11 +90,13 @@ function resolveThreadAwarenessPhase(
   if (thread.session?.status === "starting") {
     return "starting";
   }
-  if (
-    thread.session?.status === "running" ||
-    thread.latestTurn?.state === "running" ||
-    thread.hasRunningSubagents
-  ) {
+  if (thread.session?.status === "running" || thread.latestTurn?.state === "running") {
+    return "running";
+  }
+  // Upstream background liveness: fleets/workflows can keep working after the
+  // parent turn settles. Treat "working" as running for awareness; monitoring
+  // alone is quieter (watch loops) and does not ding as active work.
+  if (thread.backgroundLiveness === "working") {
     return "running";
   }
   if (thread.latestTurn?.state === "completed") {

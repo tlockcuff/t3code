@@ -102,22 +102,6 @@ function RightPanelEmptyState(props: {
 }) {
   const actions = [
     {
-      label: "Tasks",
-      description: "Track the agent's plan and to-dos.",
-      icon: ClipboardList,
-      available: true,
-      disabledReason: null,
-      onClick: props.onAddPlan,
-    },
-    {
-      label: "Subagents",
-      description: "Watch delegated agents as they work.",
-      icon: Bot,
-      available: true,
-      disabledReason: null,
-      onClick: props.onAddSubagents,
-    },
-    {
       label: "Browser",
       description: "Open a local app or URL.",
       icon: Globe2,
@@ -482,14 +466,6 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
                   <Plus className="size-3.5" />
                 </MenuTrigger>
                 <MenuPopup align="start" side="bottom" sideOffset={6} className="min-w-44">
-                  <SurfaceMenuItem available onClick={props.onAddPlan}>
-                    <ClipboardList />
-                    Tasks
-                  </SurfaceMenuItem>
-                  <SurfaceMenuItem available onClick={props.onAddSubagents}>
-                    <Bot />
-                    Subagents
-                  </SurfaceMenuItem>
                   <SurfaceMenuItem
                     available={props.browserAvailable}
                     disabledReason={SURFACE_DISABLED_REASONS.browser}

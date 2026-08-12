@@ -58,6 +58,9 @@
   "engines": {
     "node": "^24.13.1"
   },
+  "volta": {
+    "node": "24.19.0"
+  },
   "packageManager": "pnpm@11.10.0",
   "msw": {
     "workerDirectory": [

@@ -263,7 +263,6 @@ describe("hasUnseenCompletion", () => {
     expect(
       hasUnseenCompletion({
         hasActionableProposedPlan: false,
-        hasRunningSubagents: false,
         hasPendingApprovals: false,
         hasPendingUserInput: false,
         interactionMode: "default",
@@ -278,7 +277,6 @@ describe("hasUnseenCompletion", () => {
     expect(
       hasUnseenCompletion({
         hasActionableProposedPlan: false,
-        hasRunningSubagents: false,
         hasPendingApprovals: false,
         hasPendingUserInput: false,
         interactionMode: "default",
@@ -1013,12 +1011,12 @@ describe("formatWorkingDurationLabel", () => {
 describe("resolveThreadStatusPill", () => {
   const baseThread = {
     hasActionableProposedPlan: false,
-    hasRunningSubagents: false,
     hasPendingApprovals: false,
     hasPendingUserInput: false,
     interactionMode: "plan" as const,
     latestTurn: null,
     lastVisitedAt: undefined,
+    backgroundLiveness: null as "working" | "monitoring" | null,
     session: {
       threadId: ThreadId.make("thread-1"),
       status: "running" as const,
@@ -1062,12 +1060,12 @@ describe("resolveThreadStatusPill", () => {
     ).toMatchObject({ label: "Working", pulse: true });
   });
 
-  it("shows working when the main session is idle but subagents are still running", () => {
+  it("shows working when the main session is idle but background liveness is working", () => {
     expect(
       resolveThreadStatusPill({
         thread: {
           ...baseThread,
-          hasRunningSubagents: true,
+          backgroundLiveness: "working",
           session: {
             ...baseThread.session,
             status: "ready",
@@ -1084,7 +1082,6 @@ describe("resolveThreadStatusPill", () => {
         thread: {
           ...baseThread,
           hasActionableProposedPlan: true,
-          hasRunningSubagents: false,
           latestTurn: makeLatestTurn(),
           session: {
             ...baseThread.session,

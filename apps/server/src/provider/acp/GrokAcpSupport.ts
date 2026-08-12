@@ -76,11 +76,19 @@ export const makeGrokAcpRuntime = (
     return yield* makeXAiPromptCompletionRuntime(runtime);
   });
 
+const GROK_DEFAULT_MODEL_ID = "grok-4.6";
+
 export function resolveGrokAcpBaseModelId(model: string | null | undefined): string {
   const trimmed = model?.trim();
-  const base = trimmed && trimmed.length > 0 ? trimmed : "grok-build";
-  return normalizeModelSlug(base, GROK_DRIVER_KIND) ?? "grok-build";
+  const base = trimmed && trimmed.length > 0 ? trimmed : GROK_DEFAULT_MODEL_ID;
+  return normalizeModelSlug(base, GROK_DRIVER_KIND) ?? GROK_DEFAULT_MODEL_ID;
 }
+
+/** Grok wire values for `/effort` and `session/set_model` `_meta.reasoningEffort`. */
+export const GROK_EFFORT_OPTION_ID = "effort" as const;
+
+/** Grok 4.6 Fast / Priority — 2× the base token card. */
+export const GROK_FAST_MODE_OPTION_ID = "fastMode" as const;
 
 export function currentGrokModelIdFromSessionSetup(
   sessionSetupResult:
@@ -91,18 +99,81 @@ export function currentGrokModelIdFromSessionSetup(
   return sessionSetupResult.models?.currentModelId?.trim() || undefined;
 }
 
+export function normalizeGrokEffort(effort: string | null | undefined): string | undefined {
+  const trimmed = effort?.trim().toLowerCase();
+  return trimmed && trimmed.length > 0 ? trimmed : undefined;
+}
+
+export function normalizeGrokFastMode(value: boolean | null | undefined): boolean | undefined {
+  return typeof value === "boolean" ? value : undefined;
+}
+
+/**
+ * Applies model, reasoning-effort, and/or fast-mode selection through Grok ACP
+ * `session/set_model`. Effort is `_meta.reasoningEffort` (same values as
+ * `/effort`). Fast mode is `_meta.fastMode` — Grok 4.6's 2× Priority / Fast
+ * variant.
+ */
 export function applyGrokAcpModelSelection<E>(input: {
   readonly runtime: Pick<AcpSessionRuntime.AcpSessionRuntime["Service"], "setSessionModel">;
   readonly currentModelId: string | undefined;
+  readonly currentEffort?: string | undefined;
+  readonly currentFastMode?: boolean | undefined;
   readonly requestedModelId: string | undefined;
+  readonly requestedEffort?: string | undefined;
+  readonly requestedFastMode?: boolean | undefined;
   readonly mapError: (cause: EffectAcpErrors.AcpError) => E;
-}): Effect.Effect<string | undefined, E> {
+}): Effect.Effect<
+  {
+    readonly modelId: string | undefined;
+    readonly effort: string | undefined;
+    readonly fastMode: boolean | undefined;
+  },
+  E
+> {
+  const currentEffort = normalizeGrokEffort(input.currentEffort);
+  const requestedEffort = normalizeGrokEffort(input.requestedEffort);
+  const currentFastMode = normalizeGrokFastMode(input.currentFastMode);
+  const requestedFastMode = normalizeGrokFastMode(input.requestedFastMode);
   const shouldSwitchModel =
     input.requestedModelId !== undefined && input.requestedModelId !== input.currentModelId;
-  if (!shouldSwitchModel) {
-    return Effect.succeed(input.currentModelId);
+  const shouldSwitchEffort = requestedEffort !== undefined && requestedEffort !== currentEffort;
+  const shouldSwitchFastMode =
+    requestedFastMode !== undefined && requestedFastMode !== currentFastMode;
+
+  if (!shouldSwitchModel && !shouldSwitchEffort && !shouldSwitchFastMode) {
+    return Effect.succeed({
+      modelId: input.currentModelId,
+      effort: currentEffort,
+      fastMode: currentFastMode,
+    });
   }
+
+  const modelIdToSet = shouldSwitchModel
+    ? input.requestedModelId
+    : (input.currentModelId ?? input.requestedModelId);
+  if (!modelIdToSet) {
+    return Effect.succeed({
+      modelId: input.currentModelId,
+      effort: currentEffort,
+      fastMode: currentFastMode,
+    });
+  }
+
+  const nextEffort = shouldSwitchEffort ? requestedEffort : currentEffort;
+  const nextFastMode = shouldSwitchFastMode ? requestedFastMode : currentFastMode;
+  const meta: { reasoningEffort?: string; fastMode?: boolean } = {
+    ...(nextEffort !== undefined ? { reasoningEffort: nextEffort } : {}),
+    ...(nextFastMode !== undefined ? { fastMode: nextFastMode } : {}),
+  };
   return input.runtime
-    .setSessionModel(input.requestedModelId)
-    .pipe(Effect.mapError(input.mapError), Effect.as(input.requestedModelId));
+    .setSessionModel(modelIdToSet, Object.keys(meta).length > 0 ? { _meta: meta } : undefined)
+    .pipe(
+      Effect.mapError(input.mapError),
+      Effect.as({
+        modelId: modelIdToSet,
+        effort: nextEffort,
+        fastMode: nextFastMode,
+      }),
+    );
 }
