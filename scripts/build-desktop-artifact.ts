@@ -3,7 +3,6 @@
 
 import * as NodeFSP from "node:fs/promises";
 import * as NodeModule from "node:module";
-import * as NodeFSP from "node:fs/promises";
 
 import {
   createPackageWithOptions,
@@ -2057,7 +2056,16 @@ export const MAC_ELECTRON_FRAMEWORK_BINARY =
  * Effect `FileSystem.copy` resolves framework links to the temp stage; after
  * that stage is deleted the packaged app fails to load Electron Framework.
  */
-export const copyDirectoryPreservingSymlinks = Effect.fn("copyDirectoryPreservingSymlinks")(
+/**
+ * Copy a directory tree without rewriting relative symlinks to absolute paths.
+ * Effect `FileSystem.copy` resolves framework links to the temp stage; after
+ * that stage is deleted the packaged app fails to load Electron Framework.
+ *
+ * Distinct from `copyDirectoryPreservingSymlinks`, which rebases in-tree links
+ * into the destination so the self-containment probe cannot resolve back
+ * through staging. Here the links must stay verbatim.
+ */
+export const copyMacAppBundlePreservingSymlinks = Effect.fn("copyMacAppBundlePreservingSymlinks")(
   function* (from: string, to: string) {
     const fs = yield* FileSystem.FileSystem;
     if (yield* fs.exists(to)) {
@@ -3208,7 +3216,7 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
     );
     for (const from of appBundles) {
       const to = path.join(options.outputDir, path.basename(from));
-      yield* copyDirectoryPreservingSymlinks(from, to);
+      yield* copyMacAppBundlePreservingSymlinks(from, to);
       yield* assertMacAppBundleHasElectronFramework(to);
       copiedArtifacts.push(to);
     }

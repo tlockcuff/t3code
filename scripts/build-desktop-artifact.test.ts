@@ -1,7 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
-import * as FileSystem from "effect/FileSystem";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -47,12 +46,12 @@ import {
   resolveMockUpdateServerUrl,
   resolvePackageManagerUserAgent,
   copyDirectoryPreservingSymlinks,
+  copyMacAppBundlePreservingSymlinks,
   MAC_ELECTRON_FRAMEWORK_BINARY,
   stageLinuxIconSize,
   stageDesktopDmgBackground,
   STAGE_INSTALL_ARGS,
   ancestorNodeModulesPaths,
-  copyDirectoryPreservingSymlinks,
   validateWindowsPackagedPayload,
   WindowsPrimaryNativeProbeError,
   WindowsPackagedPayloadValidationError,
@@ -1257,7 +1256,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
   );
 });
 
-it.layer(NodeServices.layer)("copyDirectoryPreservingSymlinks", (it) => {
+it.layer(NodeServices.layer)("copyMacAppBundlePreservingSymlinks", (it) => {
   it.effect("keeps relative framework symlinks relative after copy", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -1280,7 +1279,7 @@ it.layer(NodeServices.layer)("copyDirectoryPreservingSymlinks", (it) => {
         path.join(from, MAC_ELECTRON_FRAMEWORK_BINARY),
       );
 
-      yield* copyDirectoryPreservingSymlinks(from, to);
+      yield* copyMacAppBundlePreservingSymlinks(from, to);
 
       const copiedLink = yield* fs.readLink(path.join(to, MAC_ELECTRON_FRAMEWORK_BINARY));
       assert.equal(copiedLink, "Versions/Current/Electron Framework");
