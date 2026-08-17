@@ -2,8 +2,10 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/unstable/process";
@@ -40,6 +42,8 @@ import {
   resolveMockUpdateServerPort,
   resolveMockUpdateServerUrl,
   resolvePackageManagerUserAgent,
+  copyDirectoryPreservingSymlinks,
+  MAC_ELECTRON_FRAMEWORK_BINARY,
   stageLinuxIconSize,
   STAGE_INSTALL_ARGS,
   WINDOWS_ASAR_UNPACK,
@@ -764,6 +768,38 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       assert.equal(resolved.signed, false);
       assert.equal(resolved.verbose, false);
       assert.equal(resolved.mockUpdates, false);
+    }),
+  );
+});
+
+it.layer(NodeServices.layer)("copyDirectoryPreservingSymlinks", (it) => {
+  it.effect("keeps relative framework symlinks relative after copy", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tmp = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-app-copy-" });
+      const from = path.join(tmp, "T3 Code (Nightly).app");
+      const to = path.join(tmp, "out", "T3 Code (Nightly).app");
+      const versionDir = path.join(
+        from,
+        "Contents/Frameworks/Electron Framework.framework/Versions/A",
+      );
+      yield* fs.makeDirectory(versionDir, { recursive: true });
+      yield* fs.writeFileString(path.join(versionDir, "Electron Framework"), "framework");
+      yield* fs.symlink(
+        "A",
+        path.join(from, "Contents/Frameworks/Electron Framework.framework/Versions/Current"),
+      );
+      yield* fs.symlink(
+        "Versions/Current/Electron Framework",
+        path.join(from, MAC_ELECTRON_FRAMEWORK_BINARY),
+      );
+
+      yield* copyDirectoryPreservingSymlinks(from, to);
+
+      const copiedLink = yield* fs.readLink(path.join(to, MAC_ELECTRON_FRAMEWORK_BINARY));
+      assert.equal(copiedLink, "Versions/Current/Electron Framework");
+      assert.isTrue(yield* fs.exists(path.join(to, MAC_ELECTRON_FRAMEWORK_BINARY)));
     }),
   );
 });

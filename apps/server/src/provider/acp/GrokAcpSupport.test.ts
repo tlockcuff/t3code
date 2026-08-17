@@ -5,7 +5,11 @@ import * as EffectAcpErrors from "effect-acp/errors";
 import {
   applyGrokAcpModelSelection,
   buildGrokAcpSpawnInput,
+  extractGrokProposedPlanMarkdown,
+  grokSessionMetaFromRuntimeMode,
   resolveGrokAcpBaseModelId,
+  resolveGrokAcpRequestedModeId,
+  slashCommandsFromAcpAvailableCommands,
 } from "./GrokAcpSupport.ts";
 
 describe("resolveGrokAcpBaseModelId", () => {
@@ -231,4 +235,80 @@ describe("applyGrokAcpModelSelection", () => {
       expect(result).toEqual({ modelId: "grok-4.6", effort: undefined, fastMode: true });
     }),
   );
+});
+
+describe("Grok ACP session modes", () => {
+  const modeState = {
+    currentModeId: "ask",
+    availableModes: [
+      { id: "ask", name: "Ask" },
+      { id: "plan", name: "Plan" },
+      { id: "code", name: "Code" },
+      { id: "always-approve", name: "Always approve" },
+      { id: "auto", name: "Auto" },
+    ],
+  };
+
+  it("maps T3 plan and permission modes onto Grok ACP mode ids", () => {
+    expect(
+      resolveGrokAcpRequestedModeId({
+        interactionMode: "plan",
+        runtimeMode: "full-access",
+        modeState,
+      }),
+    ).toBe("plan");
+    expect(
+      resolveGrokAcpRequestedModeId({
+        interactionMode: "default",
+        runtimeMode: "approval-required",
+        modeState,
+      }),
+    ).toBe("ask");
+    expect(
+      resolveGrokAcpRequestedModeId({
+        interactionMode: "default",
+        runtimeMode: "auto",
+        modeState,
+      }),
+    ).toBe("auto");
+    expect(
+      resolveGrokAcpRequestedModeId({
+        interactionMode: "default",
+        runtimeMode: "full-access",
+        modeState,
+      }),
+    ).toBe("always-approve");
+  });
+
+  it("sets session/new yolo and auto metadata from T3 runtime mode", () => {
+    expect(grokSessionMetaFromRuntimeMode("full-access")).toEqual({ yoloMode: true });
+    expect(grokSessionMetaFromRuntimeMode("auto")).toEqual({ autoMode: true });
+    expect(grokSessionMetaFromRuntimeMode("approval-required")).toBeUndefined();
+  });
+
+  it("maps ACP commands to provider slash commands and extracts exit-plan markdown", () => {
+    expect(
+      slashCommandsFromAcpAvailableCommands([
+        { name: "compact", description: "Compress history", inputHint: "focus" },
+      ]),
+    ).toEqual([{ name: "compact", description: "Compress history", input: { hint: "focus" } }]);
+    expect(
+      extractGrokProposedPlanMarkdown({
+        toolCallId: "tool-1",
+        title: "exit_plan_mode",
+        status: "completed",
+        data: {
+          toolCallId: "tool-1",
+          rawInput: { plan: "# Approach\n\nDo the thing." },
+        },
+      }),
+    ).toBe("# Approach\n\nDo the thing.");
+    expect(
+      extractGrokProposedPlanMarkdown({
+        toolCallId: "tool-2",
+        title: "bash",
+        data: { toolCallId: "tool-2", rawInput: { command: "ls" } },
+      }),
+    ).toBeUndefined();
+  });
 });

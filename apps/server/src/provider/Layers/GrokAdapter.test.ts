@@ -1327,4 +1327,136 @@ it.layer(grokAdapterTestLayer)("GrokAdapterLive", (it) => {
       yield* adapter.stopSession(threadId);
     }),
   );
+
+  it.effect("maps plan mode onto Grok ACP session/set_mode and sets yoloMode on session/new", () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("grok-plan-mode-probe");
+      const tempDir = yield* Effect.promise(() =>
+        NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "grok-adapter-plan-")),
+      );
+      const requestLogPath = NodePath.join(tempDir, "requests.ndjson");
+      const wrapperPath = yield* Effect.promise(() =>
+        makeMockGrokWrapper({
+          T3_ACP_REQUEST_LOG_PATH: requestLogPath,
+        }),
+      );
+      const adapter = yield* makeTestAdapter(wrapperPath);
+
+      yield* adapter.startSession({
+        threadId,
+        provider: ProviderDriverKind.make("grok"),
+        cwd: process.cwd(),
+        runtimeMode: "full-access",
+      });
+      yield* adapter.sendTurn({
+        threadId,
+        input: "plan this change",
+        attachments: [],
+        interactionMode: "plan",
+      });
+      yield* adapter.stopSession(threadId);
+
+      yield* waitForFileContent(requestLogPath, 80, '"method":"session/prompt"');
+      const requests = yield* Effect.promise(() => readJsonLines(requestLogPath));
+      const sessionNew = requests.find((entry) => entry.method === "session/new");
+      assert.deepEqual(
+        (sessionNew?.params as { _meta?: { yoloMode?: boolean } } | undefined)?._meta,
+        { yoloMode: true },
+      );
+      const modeRequest = requests
+        .toReversed()
+        .find(
+          (entry) =>
+            entry.method === "session/set_mode" ||
+            (entry.method === "session/set_config_option" &&
+              (entry.params as { configId?: string } | undefined)?.configId === "mode"),
+        );
+      assert.isDefined(modeRequest);
+      assert.include(
+        ["architect", "plan"],
+        String(
+          (modeRequest?.params as { modeId?: string; value?: string } | undefined)?.modeId ??
+            (modeRequest?.params as { modeId?: string; value?: string } | undefined)?.value,
+        ),
+      );
+    }),
+  );
+
+  it.effect("streams Grok thoughts, context usage, commands, and proposed plans", () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("grok-thoughts-usage-commands");
+      const wrapperPath = yield* Effect.promise(() =>
+        makeMockGrokWrapper({
+          T3_ACP_EMIT_AVAILABLE_COMMANDS: "1",
+          T3_ACP_EMIT_THOUGHTS: "1",
+          T3_ACP_EMIT_USAGE: "1",
+          T3_ACP_EMIT_EXIT_PLAN: "1",
+        }),
+      );
+      const adapter = yield* makeTestAdapter(wrapperPath);
+      const runtimeEvents: ProviderRuntimeEvent[] = [];
+      const turnCompleted = yield* Deferred.make<void>();
+      const runtimeEventsFiber = yield* Stream.runForEach(adapter.streamEvents, (event) =>
+        Effect.sync(() => {
+          runtimeEvents.push(event);
+        }).pipe(
+          Effect.andThen(
+            event.type === "turn.completed"
+              ? Deferred.succeed(turnCompleted, undefined)
+              : Effect.void,
+          ),
+        ),
+      ).pipe(Effect.forkChild);
+
+      yield* adapter.startSession({
+        threadId,
+        provider: ProviderDriverKind.make("grok"),
+        cwd: process.cwd(),
+        runtimeMode: "full-access",
+      });
+      yield* adapter.sendTurn({
+        threadId,
+        input: "show grok extras",
+        attachments: [],
+      });
+      yield* Deferred.await(turnCompleted);
+      yield* Fiber.interrupt(runtimeEventsFiber);
+
+      const thought = runtimeEvents.find(
+        (event) => event.type === "content.delta" && event.payload.streamKind === "reasoning_text",
+      );
+      assert.isDefined(thought);
+      if (thought?.type === "content.delta") {
+        assert.equal(thought.payload.delta, "thinking about the request");
+      }
+
+      const usage = runtimeEvents.find((event) => event.type === "thread.token-usage.updated");
+      assert.isDefined(usage);
+      if (usage?.type === "thread.token-usage.updated") {
+        assert.equal(usage.payload.usage.usedTokens, 12_400);
+        assert.equal(usage.payload.usage.maxTokens, 256_000);
+      }
+
+      const configured = runtimeEvents.find((event) => event.type === "session.configured");
+      assert.isDefined(configured);
+      if (configured?.type === "session.configured") {
+        assert.deepEqual(configured.payload.config.slashCommands, [
+          {
+            name: "compact",
+            description: "Compress conversation history",
+            input: { hint: "optional focus" },
+          },
+          { name: "context", description: "Show context window usage" },
+        ]);
+      }
+
+      const proposed = runtimeEvents.find((event) => event.type === "turn.proposed.completed");
+      assert.isDefined(proposed);
+      if (proposed?.type === "turn.proposed.completed") {
+        assert.include(proposed.payload.planMarkdown, "Ship it");
+      }
+
+      yield* adapter.stopSession(threadId);
+    }),
+  );
 });

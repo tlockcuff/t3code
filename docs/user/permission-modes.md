@@ -40,8 +40,10 @@ shell commands.
 
 Each provider maps these modes onto its own approval and sandbox settings. Codex, for example,
 translates the mode into its approval policy and sandbox level, so **Supervised** runs the CLI
-with prompting enabled and a restricted workspace while **Full access** disables both. The
-labels above describe what you get; the exact per-provider translation is internal and may
+with prompting enabled and a restricted workspace while **Full access** disables both. Grok
+maps **Full access** to Grok's always-approve session, **Auto** to Grok auto, and **Supervised**
+to Grok's ask mode. Plan mode is available on Grok threads and uses Grok's own plan session.
+The labels above describe what you get; the exact per-provider translation is internal and may
 change.
 
 Mobile offers the same four modes. It labels the first one **Approve actions** rather than

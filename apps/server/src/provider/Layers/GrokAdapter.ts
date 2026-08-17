@@ -10,6 +10,7 @@ import {
   ProviderInstanceId,
   RuntimeRequestId,
   type ThreadId,
+  type ThreadTokenUsageSnapshot,
   TurnId,
 } from "@t3tools/contracts";
 import {
@@ -53,19 +54,25 @@ import {
   makeAcpPlanUpdatedEvent,
   makeAcpRequestOpenedEvent,
   makeAcpRequestResolvedEvent,
+  makeAcpTokenUsageEvent,
   makeAcpToolCallEvent,
 } from "../acp/AcpCoreRuntimeEvents.ts";
-import { parsePermissionRequest } from "../acp/AcpRuntimeModel.ts";
+import { parsePermissionRequest, tokenUsageFromAcpPromptUsage } from "../acp/AcpRuntimeModel.ts";
 import { makeAcpNativeLoggerFactory } from "../acp/AcpNativeLogging.ts";
 import {
   applyGrokAcpModelSelection,
+  applyGrokAcpSessionConfiguration,
   currentGrokModelIdFromSessionSetup,
+  extractGrokProposedPlanMarkdown,
   GROK_EFFORT_OPTION_ID,
   GROK_FAST_MODE_OPTION_ID,
+  grokSessionMetaFromRuntimeMode,
   makeGrokAcpRuntime,
+  mergeGrokTokenUsage,
   normalizeGrokEffort,
   normalizeGrokFastMode,
   resolveGrokAcpBaseModelId,
+  slashCommandsFromAcpAvailableCommands,
 } from "../acp/GrokAcpSupport.ts";
 import {
   extractXAiAskUserQuestions,
@@ -129,6 +136,7 @@ interface GrokSessionContext {
   currentEffort: string | undefined;
   /** Last applied Grok 4.6 Fast Mode (`_meta.fastMode`). */
   currentFastMode: boolean | undefined;
+  lastKnownTokenUsage: ThreadTokenUsageSnapshot | undefined;
   stopped: boolean;
 }
 
@@ -582,12 +590,14 @@ export function makeGrokAdapter(grokSettings: GrokSettings, options?: GrokAdapte
           });
 
           const mcpSession = McpProviderSession.readMcpProviderSession(input.threadId);
+          const sessionMeta = grokSessionMetaFromRuntimeMode(input.runtimeMode);
           const acp = yield* makeGrokAcpRuntime({
             grokSettings,
             ...(options?.environment ? { environment: options.environment } : {}),
             childProcessSpawner,
             cwd,
             ...(resumeSessionId ? { resumeSessionId } : {}),
+            ...(sessionMeta ? { sessionMeta } : {}),
             clientInfo: { name: "t3-code", version: "0.0.0" },
             ...(mcpSession
               ? {
@@ -765,6 +775,13 @@ export function makeGrokAdapter(grokSettings: GrokSettings, options?: GrokAdapte
             mapError: (cause) =>
               mapAcpToAdapterError(PROVIDER, input.threadId, "session/set_model", cause),
           });
+          yield* applyGrokAcpSessionConfiguration({
+            runtime: acp,
+            runtimeMode: input.runtimeMode,
+            interactionMode: undefined,
+            mapError: (cause) =>
+              mapAcpToAdapterError(PROVIDER, input.threadId, "session/set_mode", cause),
+          });
           const boundModelId = boundSelection.modelId;
 
           const now = yield* nowIso;
@@ -801,6 +818,7 @@ export function makeGrokAdapter(grokSettings: GrokSettings, options?: GrokAdapte
             currentModelId: boundModelId,
             currentEffort: boundSelection.effort,
             currentFastMode: boundSelection.fastMode,
+            lastKnownTokenUsage: undefined,
             stopped: false,
           };
 
@@ -823,6 +841,44 @@ export function makeGrokAdapter(grokSettings: GrokSettings, options?: GrokAdapte
                   return;
                 }
 
+                if (event._tag === "AvailableCommandsUpdated") {
+                  yield* offerRuntimeEvent({
+                    type: "session.configured",
+                    ...(yield* makeEventStamp()),
+                    provider: PROVIDER,
+                    threadId: ctx.threadId,
+                    payload: {
+                      config: {
+                        slashCommands: slashCommandsFromAcpAvailableCommands(event.commands),
+                      },
+                    },
+                    raw: {
+                      source: "acp.jsonrpc",
+                      method: "session/update",
+                      payload: event.rawPayload,
+                    },
+                  });
+                  return;
+                }
+
+                if (event._tag === "TokenUsageUpdated") {
+                  ctx.lastKnownTokenUsage = mergeGrokTokenUsage(
+                    ctx.lastKnownTokenUsage,
+                    event.usage,
+                  );
+                  yield* offerRuntimeEvent(
+                    makeAcpTokenUsageEvent({
+                      stamp: yield* makeEventStamp(),
+                      provider: PROVIDER,
+                      threadId: ctx.threadId,
+                      turnId: resolveNotificationTurnId(ctx),
+                      usage: ctx.lastKnownTokenUsage,
+                      rawPayload: event.rawPayload,
+                    }),
+                  );
+                  return;
+                }
+
                 const notificationTurnId = resolveNotificationTurnId(ctx);
                 if (
                   notificationTurnId === undefined ||
@@ -841,6 +897,7 @@ export function makeGrokAdapter(grokSettings: GrokSettings, options?: GrokAdapte
                         threadId: ctx.threadId,
                         turnId: notificationTurnId,
                         itemId: event.itemId,
+                        itemType: event.itemType,
                         lifecycle: "item.started",
                       }),
                     );
@@ -853,6 +910,7 @@ export function makeGrokAdapter(grokSettings: GrokSettings, options?: GrokAdapte
                         threadId: ctx.threadId,
                         turnId: notificationTurnId,
                         itemId: event.itemId,
+                        itemType: event.itemType,
                         lifecycle: "item.completed",
                       }),
                     );
@@ -867,7 +925,23 @@ export function makeGrokAdapter(grokSettings: GrokSettings, options?: GrokAdapte
                       "session/update",
                     );
                     return;
-                  case "ToolCallUpdated":
+                  case "ToolCallUpdated": {
+                    const proposedPlan = extractGrokProposedPlanMarkdown(event.toolCall);
+                    if (proposedPlan) {
+                      yield* offerRuntimeEvent({
+                        type: "turn.proposed.completed",
+                        ...stamp,
+                        provider: PROVIDER,
+                        threadId: ctx.threadId,
+                        turnId: notificationTurnId,
+                        payload: { planMarkdown: proposedPlan },
+                        raw: {
+                          source: "acp.jsonrpc",
+                          method: "session/update",
+                          payload: event.rawPayload,
+                        },
+                      });
+                    }
                     yield* offerRuntimeEvent(
                       makeAcpToolCallEvent({
                         stamp,
@@ -879,6 +953,7 @@ export function makeGrokAdapter(grokSettings: GrokSettings, options?: GrokAdapte
                       }),
                     );
                     return;
+                  }
                   case "ContentDelta":
                     yield* offerRuntimeEvent(
                       makeAcpContentDeltaEvent({
@@ -888,6 +963,7 @@ export function makeGrokAdapter(grokSettings: GrokSettings, options?: GrokAdapte
                         turnId: notificationTurnId,
                         ...(event.itemId ? { itemId: event.itemId } : {}),
                         text: event.text,
+                        streamKind: event.streamKind,
                         rawPayload: event.rawPayload,
                       }),
                     );
@@ -985,6 +1061,13 @@ export function makeGrokAdapter(grokSettings: GrokSettings, options?: GrokAdapte
               const currentModelId = appliedSelection.modelId;
               ctx.currentEffort = appliedSelection.effort;
               ctx.currentFastMode = appliedSelection.fastMode;
+              yield* applyGrokAcpSessionConfiguration({
+                runtime: ctx.acp,
+                runtimeMode: ctx.session.runtimeMode,
+                interactionMode: input.interactionMode,
+                mapError: (cause) =>
+                  mapAcpToAdapterError(PROVIDER, input.threadId, "session/set_mode", cause),
+              });
 
               const text = input.input?.trim();
               const imagePromptParts = yield* Effect.forEach(
@@ -1179,6 +1262,24 @@ export function makeGrokAdapter(grokSettings: GrokSettings, options?: GrokAdapte
               }
 
               appendPromptResultToTurn(ctx, prepared.turnId, prepared.promptParts, result);
+              if (result.usage) {
+                ctx.lastKnownTokenUsage = mergeGrokTokenUsage(
+                  ctx.lastKnownTokenUsage,
+                  tokenUsageFromAcpPromptUsage(result.usage, ctx.lastKnownTokenUsage),
+                );
+                if (ctx.lastKnownTokenUsage.usedTokens > 0) {
+                  yield* offerRuntimeEvent(
+                    makeAcpTokenUsageEvent({
+                      stamp: yield* makeEventStamp(),
+                      provider: PROVIDER,
+                      threadId: input.threadId,
+                      turnId: prepared.turnId,
+                      usage: ctx.lastKnownTokenUsage,
+                      rawPayload: result.usage,
+                    }),
+                  );
+                }
+              }
               ctx.session = {
                 ...ctx.session,
                 status: "running",

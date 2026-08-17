@@ -70,6 +70,7 @@ export interface AcpSessionRuntimeOptions {
   };
   readonly authMethodId: string;
   readonly mcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
+  readonly sessionMeta?: { readonly [key: string]: unknown };
   readonly requestLogger?: (event: AcpSessionRequestLogEvent) => Effect.Effect<void, never>;
   readonly protocolLogging?: {
     readonly logIncoming?: boolean;
@@ -260,9 +261,12 @@ type AcpStartState =
     }
   | { readonly _tag: "Started"; readonly result: AcpStartedState };
 
+type AcpContentSegmentKind = "assistant" | "reasoning";
+
 interface AcpAssistantSegmentState {
   readonly nextSegmentIndex: number;
   readonly activeItemId?: string;
+  readonly activeKind?: AcpContentSegmentKind;
 }
 
 interface EnsureActiveAssistantSegmentResult {
@@ -296,6 +300,10 @@ export const make = (
     const assistantSegmentRef = yield* Ref.make<AcpAssistantSegmentState>({ nextSegmentIndex: 0 });
     const configOptionsRef = yield* Ref.make(sessionConfigOptionsFromSetup(undefined));
     const startStateRef = yield* Ref.make<AcpStartState>({ _tag: "NotStarted" });
+    const pendingSessionUpdatesRef = yield* Ref.make<
+      ReadonlyArray<EffectAcpSchema.SessionNotification>
+    >([]);
+    const sessionUpdateGate = yield* Semaphore.make(1);
     const promptSerializationSemaphore = yield* Semaphore.make(1);
     const activePromptFiberRef = yield* Ref.make<
       Option.Option<Fiber.Fiber<EffectAcpSchema.PromptResponse, EffectAcpErrors.AcpError>>
@@ -371,6 +379,27 @@ export const make = (
 
     const acp = yield* Effect.service(EffectAcpClient.AcpClient).pipe(Effect.provide(acpContext));
 
+    const processSessionUpdate = (notification: EffectAcpSchema.SessionNotification) =>
+      handleSessionUpdate({
+        queue: eventQueue,
+        modeStateRef,
+        toolCallsRef,
+        assistantSegmentRef,
+        assistantItemRuntimeId,
+        params: notification,
+      });
+
+    const flushPendingSessionUpdates = (sessionId: string) =>
+      Ref.getAndSet(pendingSessionUpdatesRef, []).pipe(
+        Effect.flatMap((pending) =>
+          Effect.forEach(
+            pending.filter((notification) => notification.sessionId === sessionId),
+            processSessionUpdate,
+            { discard: true },
+          ),
+        ),
+      );
+
     yield* acp.handleSessionUpdate((notification) =>
       Effect.gen(function* () {
         const gate = yield* Ref.get(sessionLoadGateRef);
@@ -388,23 +417,23 @@ export const make = (
         if (sessionUpdateIsReplay(notification)) {
           return;
         }
-        const startState = yield* Ref.get(startStateRef);
-        // One runtime projects one root ACP session. Child-session updates need
-        // explicit lineage routing and must never be flattened into this stream.
-        if (
-          startState._tag !== "Started" ||
-          notification.sessionId !== startState.result.sessionId
-        ) {
-          return;
-        }
-        yield* handleSessionUpdate({
-          queue: eventQueue,
-          modeStateRef,
-          toolCallsRef,
-          assistantSegmentRef,
-          assistantItemRuntimeId,
-          params: notification,
-        });
+        yield* sessionUpdateGate.withPermits(1)(
+          Effect.gen(function* () {
+            const startState = yield* Ref.get(startStateRef);
+            // One runtime projects one root ACP session. Child-session updates
+            // need explicit lineage routing and must never be flattened into
+            // this stream. Buffer updates that arrive while session/new is
+            // still in flight so commands/usage at session start are not lost.
+            if (startState._tag !== "Started") {
+              yield* Ref.update(pendingSessionUpdatesRef, (pending) => [...pending, notification]);
+              return;
+            }
+            if (notification.sessionId !== startState.result.sessionId) {
+              return;
+            }
+            yield* processSessionUpdate(notification);
+          }),
+        );
       }),
     );
     const initializeClientCapabilities = {
@@ -638,6 +667,7 @@ export const make = (
         const createPayload = {
           cwd: options.cwd,
           mcpServers: options.mcpServers ?? [],
+          ...(options.sessionMeta ? { _meta: options.sessionMeta } : {}),
         } satisfies EffectAcpSchema.NewSessionRequest;
         const created = yield* runLoggedRequest(
           "session/new",
@@ -675,8 +705,11 @@ export const make = (
             return [
               startOnce.pipe(
                 Effect.tap((result) =>
-                  Ref.set(startStateRef, { _tag: "Started", result }).pipe(
-                    Effect.andThen(Deferred.succeed(deferred, result)),
+                  sessionUpdateGate.withPermits(1)(
+                    Ref.set(startStateRef, { _tag: "Started", result }).pipe(
+                      Effect.andThen(flushPendingSessionUpdates(result.sessionId)),
+                      Effect.andThen(Deferred.succeed(deferred, result)),
+                    ),
                   ),
                 ),
                 Effect.onError((cause) =>
@@ -896,17 +929,30 @@ const handleSessionUpdate = ({
         continue;
       }
       if (event._tag === "ContentDelta") {
+        const segmentKind = event.streamKind === "reasoning_text" ? "reasoning" : "assistant";
         if (event.text.trim().length === 0) {
           const assistantSegmentState = yield* Ref.get(assistantSegmentRef);
           if (!assistantSegmentState.activeItemId) {
             continue;
           }
         }
+        const currentSegment = yield* Ref.get(assistantSegmentRef);
+        if (
+          currentSegment.activeItemId &&
+          currentSegment.activeKind !== undefined &&
+          currentSegment.activeKind !== segmentKind
+        ) {
+          yield* closeActiveAssistantSegment({
+            queue,
+            assistantSegmentRef,
+          });
+        }
         const itemId = yield* ensureActiveAssistantSegment({
           queue,
           assistantSegmentRef,
           sessionId: params.sessionId,
           assistantItemRuntimeId,
+          kind: segmentKind,
         });
         yield* Queue.offer(queue, {
           ...event,
@@ -947,35 +993,45 @@ function shouldEmitToolCallUpdate(
 const assistantItemId = (sessionId: string, runtimeId: string, segmentIndex: number) =>
   `assistant:${sessionId}:runtime:${runtimeId}:segment:${segmentIndex}`;
 
+const contentItemTypeForSegmentKind = (
+  kind: AcpContentSegmentKind,
+): Extract<AcpParsedSessionEvent, { readonly _tag: "AssistantItemStarted" }>["itemType"] =>
+  kind === "reasoning" ? "reasoning" : "assistant_message";
+
 const ensureActiveAssistantSegment = ({
   queue,
   assistantSegmentRef,
   sessionId,
   assistantItemRuntimeId,
+  kind,
 }: {
   readonly queue: Queue.Queue<AcpSessionRuntimeEvent>;
   readonly assistantSegmentRef: Ref.Ref<AcpAssistantSegmentState>;
   readonly sessionId: string;
   readonly assistantItemRuntimeId: string;
+  readonly kind: AcpContentSegmentKind;
 }) =>
   Ref.modify<AcpAssistantSegmentState, EnsureActiveAssistantSegmentResult>(
     assistantSegmentRef,
     (current) => {
-      if (current.activeItemId) {
+      if (current.activeItemId && current.activeKind === kind) {
         return [{ itemId: current.activeItemId }, current] as const;
       }
       const itemId = assistantItemId(sessionId, assistantItemRuntimeId, current.nextSegmentIndex);
+      const itemType = contentItemTypeForSegmentKind(kind);
       return [
         {
           itemId,
           startedEvent: {
             _tag: "AssistantItemStarted",
             itemId,
+            itemType,
           } satisfies Extract<AcpParsedSessionEvent, { readonly _tag: "AssistantItemStarted" }>,
         },
         {
           nextSegmentIndex: current.nextSegmentIndex + 1,
           activeItemId: itemId,
+          activeKind: kind,
         } satisfies AcpAssistantSegmentState,
       ] as const;
     },
@@ -1002,6 +1058,7 @@ const closeActiveAssistantSegment = ({
       {
         _tag: "AssistantItemCompleted",
         itemId: current.activeItemId,
+        itemType: contentItemTypeForSegmentKind(current.activeKind ?? "assistant"),
       } satisfies AcpParsedSessionEvent,
       {
         nextSegmentIndex: current.nextSegmentIndex,

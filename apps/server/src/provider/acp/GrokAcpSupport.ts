@@ -1,14 +1,31 @@
-import { type GrokSettings, ProviderDriverKind } from "@t3tools/contracts";
+import {
+  type GrokSettings,
+  type ProviderInteractionMode,
+  ProviderDriverKind,
+  type RuntimeMode,
+  type ServerProviderSlashCommand,
+  type ThreadTokenUsageSnapshot,
+} from "@t3tools/contracts";
 import * as Crypto from "effect/Crypto";
+import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/unstable/process/ChildProcessSpawner";
 import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/schema";
 import { normalizeModelSlug } from "@t3tools/shared/model";
 
 import * as AcpSessionRuntime from "./AcpSessionRuntime.ts";
+import {
+  type AcpAvailableCommand,
+  type AcpSessionMode,
+  type AcpSessionModeState,
+  type AcpToolCallState,
+} from "./AcpRuntimeModel.ts";
 import { makeXAiPromptCompletionRuntime } from "./XAiAcpExtension.ts";
 
 const GROK_API_KEY_ENV = "XAI_API_KEY";
@@ -106,6 +123,240 @@ export function normalizeGrokEffort(effort: string | null | undefined): string |
 
 export function normalizeGrokFastMode(value: boolean | null | undefined): boolean | undefined {
   return typeof value === "boolean" ? value : undefined;
+}
+
+const GROK_ACP_PLAN_MODE_ALIASES = ["plan", "architect"] as const;
+const GROK_ACP_IMPLEMENT_MODE_ALIASES = [
+  "code",
+  "agent",
+  "default",
+  "chat",
+  "implement",
+  "normal",
+] as const;
+const GROK_ACP_ASK_MODE_ALIASES = ["ask"] as const;
+const GROK_ACP_AUTO_MODE_ALIASES = ["auto"] as const;
+const GROK_ACP_ACCEPT_EDITS_MODE_ALIASES = [
+  "acceptEdits",
+  "accept_edits",
+  "accept-edits",
+  "acceptedits",
+] as const;
+const GROK_ACP_YOLO_MODE_ALIASES = [
+  "always-approve",
+  "always_approve",
+  "alwaysapprove",
+  "yolo",
+  "bypassPermissions",
+  "bypass_permissions",
+  "bypass",
+] as const;
+
+const GROK_ACP_SESSION_EXTRAS_TIMEOUT = Duration.millis(400);
+
+function normalizeModeSearchText(mode: AcpSessionMode): string {
+  return [mode.id, mode.name, mode.description]
+    .filter((value): value is string => typeof value === "string" && value.length > 0)
+    .join(" ")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+export function findGrokAcpModeByAliases(
+  modes: ReadonlyArray<AcpSessionMode>,
+  aliases: ReadonlyArray<string>,
+): AcpSessionMode | undefined {
+  const normalizedAliases = aliases.map((alias) => alias.toLowerCase());
+  for (const alias of normalizedAliases) {
+    const exact = modes.find((mode) => {
+      const id = mode.id.toLowerCase();
+      const name = mode.name.toLowerCase();
+      return id === alias || name === alias;
+    });
+    if (exact) {
+      return exact;
+    }
+  }
+  for (const alias of normalizedAliases) {
+    const partial = modes.find((mode) => normalizeModeSearchText(mode).includes(alias));
+    if (partial) {
+      return partial;
+    }
+  }
+  return undefined;
+}
+
+function isGrokAcpPlanMode(mode: AcpSessionMode): boolean {
+  return findGrokAcpModeByAliases([mode], GROK_ACP_PLAN_MODE_ALIASES) !== undefined;
+}
+
+export function grokSessionMetaFromRuntimeMode(
+  runtimeMode: RuntimeMode,
+): { readonly [key: string]: unknown } | undefined {
+  if (runtimeMode === "full-access") {
+    return { yoloMode: true };
+  }
+  if (runtimeMode === "auto") {
+    return { autoMode: true };
+  }
+  return undefined;
+}
+
+export function resolveGrokAcpRequestedModeId(input: {
+  readonly interactionMode: ProviderInteractionMode | undefined;
+  readonly runtimeMode: RuntimeMode;
+  readonly modeState: AcpSessionModeState | undefined;
+}): string | undefined {
+  const modeState = input.modeState;
+  if (!modeState) {
+    return undefined;
+  }
+
+  if (input.interactionMode === "plan") {
+    return findGrokAcpModeByAliases(modeState.availableModes, GROK_ACP_PLAN_MODE_ALIASES)?.id;
+  }
+
+  if (input.runtimeMode === "approval-required") {
+    return (
+      findGrokAcpModeByAliases(modeState.availableModes, GROK_ACP_ASK_MODE_ALIASES)?.id ??
+      findGrokAcpModeByAliases(modeState.availableModes, GROK_ACP_IMPLEMENT_MODE_ALIASES)?.id ??
+      modeState.availableModes.find((mode) => !isGrokAcpPlanMode(mode))?.id ??
+      modeState.currentModeId
+    );
+  }
+
+  if (input.runtimeMode === "auto") {
+    return (
+      findGrokAcpModeByAliases(modeState.availableModes, GROK_ACP_AUTO_MODE_ALIASES)?.id ??
+      findGrokAcpModeByAliases(modeState.availableModes, GROK_ACP_IMPLEMENT_MODE_ALIASES)?.id ??
+      modeState.availableModes.find((mode) => !isGrokAcpPlanMode(mode))?.id ??
+      modeState.currentModeId
+    );
+  }
+
+  if (input.runtimeMode === "auto-accept-edits") {
+    return (
+      findGrokAcpModeByAliases(modeState.availableModes, GROK_ACP_ACCEPT_EDITS_MODE_ALIASES)?.id ??
+      findGrokAcpModeByAliases(modeState.availableModes, GROK_ACP_IMPLEMENT_MODE_ALIASES)?.id ??
+      modeState.availableModes.find((mode) => !isGrokAcpPlanMode(mode))?.id ??
+      modeState.currentModeId
+    );
+  }
+
+  return (
+    findGrokAcpModeByAliases(modeState.availableModes, GROK_ACP_YOLO_MODE_ALIASES)?.id ??
+    findGrokAcpModeByAliases(modeState.availableModes, GROK_ACP_IMPLEMENT_MODE_ALIASES)?.id ??
+    modeState.availableModes.find((mode) => !isGrokAcpPlanMode(mode))?.id ??
+    modeState.currentModeId
+  );
+}
+
+export function applyGrokAcpSessionConfiguration<E>(input: {
+  readonly runtime: Pick<
+    AcpSessionRuntime.AcpSessionRuntime["Service"],
+    "setMode" | "getModeState"
+  >;
+  readonly runtimeMode: RuntimeMode;
+  readonly interactionMode: ProviderInteractionMode | undefined;
+  readonly mapError: (cause: EffectAcpErrors.AcpError) => E;
+}): Effect.Effect<void, E> {
+  return Effect.gen(function* () {
+    const requestedModeId = resolveGrokAcpRequestedModeId({
+      interactionMode: input.interactionMode,
+      runtimeMode: input.runtimeMode,
+      modeState: yield* input.runtime.getModeState,
+    });
+    if (!requestedModeId) {
+      return;
+    }
+    yield* input.runtime.setMode(requestedModeId).pipe(Effect.mapError(input.mapError));
+  });
+}
+
+export function slashCommandsFromAcpAvailableCommands(
+  commands: ReadonlyArray<AcpAvailableCommand>,
+): ReadonlyArray<ServerProviderSlashCommand> {
+  return commands.map((command) => ({
+    name: command.name,
+    ...(command.description ? { description: command.description } : {}),
+    ...(command.inputHint ? { input: { hint: command.inputHint } } : {}),
+  }));
+}
+
+export function extractGrokProposedPlanMarkdown(toolCall: AcpToolCallState): string | undefined {
+  const haystack = [toolCall.title, toolCall.kind, toolCall.command]
+    .filter((value): value is string => typeof value === "string")
+    .join(" ");
+  if (!/exit[_-]?plan|create[_-]?plan|proposed[_-]?plan/i.test(haystack)) {
+    const rawName =
+      isRecord(toolCall.data.rawInput) && typeof toolCall.data.rawInput.name === "string"
+        ? toolCall.data.rawInput.name
+        : undefined;
+    if (!rawName || !/exit[_-]?plan|create[_-]?plan|proposed[_-]?plan/i.test(rawName)) {
+      return undefined;
+    }
+  }
+  const rawInput = toolCall.data.rawInput;
+  if (isRecord(rawInput)) {
+    if (typeof rawInput.plan === "string" && rawInput.plan.trim().length > 0) {
+      return rawInput.plan.trim();
+    }
+    if (typeof rawInput.planMarkdown === "string" && rawInput.planMarkdown.trim().length > 0) {
+      return rawInput.planMarkdown.trim();
+    }
+  }
+  if (typeof toolCall.detail === "string" && /(?:^|\n)\s*#/.test(toolCall.detail)) {
+    return toolCall.detail.trim();
+  }
+  return undefined;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export function collectGrokAcpSessionExtras(
+  runtime: Pick<AcpSessionRuntime.AcpSessionRuntime["Service"], "getEvents">,
+): Effect.Effect<{
+  readonly slashCommands: ReadonlyArray<ServerProviderSlashCommand>;
+}> {
+  return Effect.gen(function* () {
+    const slashCommandsRef = yield* Ref.make<ReadonlyArray<ServerProviderSlashCommand>>([]);
+    const firstCommands = yield* Deferred.make<void>();
+    yield* Stream.runForEach(runtime.getEvents(), (event) =>
+      Effect.gen(function* () {
+        if (event._tag === "EventStreamBarrier") {
+          return;
+        }
+        if (event._tag === "AvailableCommandsUpdated") {
+          yield* Ref.set(slashCommandsRef, slashCommandsFromAcpAvailableCommands(event.commands));
+          yield* Deferred.succeed(firstCommands, undefined).pipe(Effect.ignore);
+        }
+      }),
+    ).pipe(
+      Effect.raceFirst(Deferred.await(firstCommands)),
+      Effect.timeoutOption(GROK_ACP_SESSION_EXTRAS_TIMEOUT),
+      Effect.asVoid,
+    );
+    return {
+      slashCommands: yield* Ref.get(slashCommandsRef),
+    };
+  });
+}
+
+export function mergeGrokTokenUsage(
+  previous: ThreadTokenUsageSnapshot | undefined,
+  next: ThreadTokenUsageSnapshot,
+): ThreadTokenUsageSnapshot {
+  return {
+    ...previous,
+    ...next,
+    usedTokens: next.usedTokens > 0 ? next.usedTokens : (previous?.usedTokens ?? next.usedTokens),
+    ...((next.maxTokens ?? previous?.maxTokens)
+      ? { maxTokens: next.maxTokens ?? previous?.maxTokens }
+      : {}),
+  };
 }
 
 /**

@@ -35,6 +35,7 @@ import {
 import {
   GROK_EFFORT_OPTION_ID,
   GROK_FAST_MODE_OPTION_ID,
+  collectGrokAcpSessionExtras,
   makeGrokAcpRuntime,
   resolveGrokAcpBaseModelId,
 } from "../acp/GrokAcpSupport.ts";
@@ -42,8 +43,8 @@ import {
 const GROK_PRESENTATION = {
   displayName: "Grok",
   badgeLabel: "Early Access",
-  showInteractionModeToggle: false,
-  requiresNewThreadForModelChange: true,
+  showInteractionModeToggle: true,
+  requiresNewThreadForModelChange: false,
 } as const;
 
 const VERSION_PROBE_TIMEOUT_MS = 4_000;
@@ -291,7 +292,11 @@ const discoverGrokModelsViaAcp = (
       clientInfo: { name: "t3-code-provider-probe", version: "0.0.0" },
     });
     const started = yield* acp.start();
-    return buildGrokDiscoveredModelsFromSessionModelState(started.sessionSetupResult.models);
+    const extras = yield* collectGrokAcpSessionExtras(acp);
+    return {
+      models: buildGrokDiscoveredModelsFromSessionModelState(started.sessionSetupResult.models),
+      slashCommands: extras.slashCommands,
+    };
   }).pipe(Effect.scoped);
 
 const runGrokVersionCommand = (
@@ -445,10 +450,10 @@ export const checkGrokProviderStatus = Effect.fn("checkGrokProviderStatus")(func
       },
     });
   }
-  const discoveredModels = discoveryExit.value.value;
+  const discovered = discoveryExit.value.value;
   const models =
-    discoveredModels.length > 0
-      ? grokModelsFromSettings(grokSettings.customModels, discoveredModels)
+    discovered.models.length > 0
+      ? grokModelsFromSettings(grokSettings.customModels, discovered.models)
       : fallbackModels;
   const usage = yield* Effect.promise(() => fetchGrokUsage({ updatedAt: checkedAt }));
 
@@ -457,6 +462,7 @@ export const checkGrokProviderStatus = Effect.fn("checkGrokProviderStatus")(func
     enabled: grokSettings.enabled,
     checkedAt,
     models,
+    slashCommands: discovered.slashCommands,
     probe: {
       installed: true,
       version,

@@ -35,6 +35,10 @@ const emitStaleXAiPromptCompleteBeforeSecondHang =
   process.env.T3_ACP_EMIT_STALE_XAI_PROMPT_COMPLETE_BEFORE_SECOND_HANG === "1";
 const emitOverlappingXAiPromptCompleteOutOfOrder =
   process.env.T3_ACP_EMIT_OVERLAPPING_XAI_PROMPT_COMPLETE_OUT_OF_ORDER === "1";
+const emitAvailableCommands = process.env.T3_ACP_EMIT_AVAILABLE_COMMANDS === "1";
+const emitUsageUpdate = process.env.T3_ACP_EMIT_USAGE === "1";
+const emitThoughtChunks = process.env.T3_ACP_EMIT_THOUGHTS === "1";
+const emitExitPlan = process.env.T3_ACP_EMIT_EXIT_PLAN === "1";
 const failPrompt = process.env.T3_ACP_FAIL_PROMPT === "1";
 const failSetConfigOption = process.env.T3_ACP_FAIL_SET_CONFIG_OPTION === "1";
 const exitOnSetConfigOption = process.env.T3_ACP_EXIT_ON_SET_CONFIG_OPTION === "1";
@@ -356,12 +360,34 @@ const program = Effect.gen(function* () {
 
   yield* agent.handleAuthenticate(() => Effect.succeed({}));
 
-  yield* agent.handleCreateSession(() =>
-    Effect.succeed({
-      sessionId,
-      modes: modeState(),
-      models: modelState(),
-      configOptions: configOptions(),
+  yield* agent.handleCreateSession((request) =>
+    Effect.gen(function* () {
+      if (emitAvailableCommands) {
+        yield* agent.client.sessionUpdate({
+          sessionId,
+          update: {
+            sessionUpdate: "available_commands_update",
+            availableCommands: [
+              {
+                name: "compact",
+                description: "Compress conversation history",
+                input: { hint: "optional focus" },
+              },
+              {
+                name: "context",
+                description: "Show context window usage",
+              },
+            ],
+          },
+        });
+      }
+      return {
+        sessionId,
+        modes: modeState(),
+        models: modelState(),
+        configOptions: configOptions(),
+        ...(request._meta ? { _meta: request._meta } : {}),
+      };
     }),
   );
 
@@ -922,6 +948,16 @@ const program = Effect.gen(function* () {
         },
       });
 
+      if (emitThoughtChunks) {
+        yield* agent.client.sessionUpdate({
+          sessionId: requestedSessionId,
+          update: {
+            sessionUpdate: "agent_thought_chunk",
+            content: { type: "text", text: "thinking about the request" },
+          },
+        });
+      }
+
       yield* agent.client.sessionUpdate({
         sessionId: requestedSessionId,
         update: {
@@ -930,7 +966,51 @@ const program = Effect.gen(function* () {
         },
       });
 
-      return { stopReason: "end_turn" };
+      if (emitExitPlan) {
+        yield* agent.client.sessionUpdate({
+          sessionId: requestedSessionId,
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: "exit-plan-1",
+            title: "exit_plan_mode",
+            kind: "other",
+            status: "completed",
+            rawInput: {
+              plan: "# Ship it\n\n- implement the change\n- verify with tests",
+            },
+          },
+        });
+      }
+
+      if (emitUsageUpdate) {
+        yield* agent.client.sessionUpdate({
+          sessionId: requestedSessionId,
+          update: {
+            sessionUpdate: "usage_update",
+            used: 12_400,
+            size: 256_000,
+            _meta: {
+              inputTokens: 8_000,
+              outputTokens: 2_400,
+              thoughtTokens: 2_000,
+            },
+          },
+        });
+      }
+
+      return {
+        stopReason: "end_turn",
+        ...(emitUsageUpdate
+          ? {
+              usage: {
+                inputTokens: 8_000,
+                outputTokens: 2_400,
+                thoughtTokens: 2_000,
+                totalTokens: 12_400,
+              },
+            }
+          : {}),
+      };
     }),
   );
 

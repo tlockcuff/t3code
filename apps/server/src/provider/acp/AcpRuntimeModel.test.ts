@@ -322,6 +322,7 @@ describe("AcpRuntimeModel", () => {
       {
         _tag: "ContentDelta",
         text: "hello from acp",
+        streamKind: "assistant_text",
         rawPayload: {
           sessionId: "session-1",
           update: {
@@ -373,5 +374,91 @@ describe("AcpRuntimeModel", () => {
         command: "cat package.json",
       },
     });
+  });
+
+  it("projects thought chunks, available commands, and context usage updates", () => {
+    const thought = parseSessionUpdateEvent({
+      sessionId: "session-1",
+      update: {
+        sessionUpdate: "agent_thought_chunk",
+        content: { type: "text", text: "considering the diff" },
+      },
+    } satisfies EffectAcpSchema.SessionNotification);
+    expect(thought.events).toEqual([
+      {
+        _tag: "ContentDelta",
+        text: "considering the diff",
+        streamKind: "reasoning_text",
+        rawPayload: {
+          sessionId: "session-1",
+          update: {
+            sessionUpdate: "agent_thought_chunk",
+            content: { type: "text", text: "considering the diff" },
+          },
+        },
+      },
+    ]);
+
+    const commands = parseSessionUpdateEvent({
+      sessionId: "session-1",
+      update: {
+        sessionUpdate: "available_commands_update",
+        availableCommands: [
+          { name: "/compact", description: "Compress history", input: { hint: "focus" } },
+          { name: "compact", description: "duplicate" },
+          { name: "context", description: "Show usage" },
+        ],
+      },
+    } satisfies EffectAcpSchema.SessionNotification);
+    expect(commands.events).toEqual([
+      {
+        _tag: "AvailableCommandsUpdated",
+        commands: [
+          { name: "compact", description: "Compress history", inputHint: "focus" },
+          { name: "context", description: "Show usage" },
+        ],
+        rawPayload: {
+          sessionId: "session-1",
+          update: {
+            sessionUpdate: "available_commands_update",
+            availableCommands: [
+              { name: "/compact", description: "Compress history", input: { hint: "focus" } },
+              { name: "compact", description: "duplicate" },
+              { name: "context", description: "Show usage" },
+            ],
+          },
+        },
+      },
+    ]);
+
+    const usage = parseSessionUpdateEvent({
+      sessionId: "session-1",
+      update: {
+        sessionUpdate: "usage_update",
+        used: 18_000,
+        size: 256_000,
+        _meta: { inputTokens: 10_000, thoughtTokens: 3_000 },
+      },
+    } satisfies EffectAcpSchema.SessionNotification);
+    expect(usage.events).toEqual([
+      {
+        _tag: "TokenUsageUpdated",
+        usage: {
+          usedTokens: 18_000,
+          maxTokens: 256_000,
+          inputTokens: 10_000,
+          reasoningOutputTokens: 3_000,
+        },
+        rawPayload: {
+          sessionId: "session-1",
+          update: {
+            sessionUpdate: "usage_update",
+            used: 18_000,
+            size: 256_000,
+            _meta: { inputTokens: 10_000, thoughtTokens: 3_000 },
+          },
+        },
+      },
+    ]);
   });
 });

@@ -5,7 +5,7 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import type * as EffectAcpSchema from "effect-acp/schema";
 import { deriveToolActivityPresentation } from "@t3tools/shared/toolActivity";
-import type { ToolLifecycleItemType } from "@t3tools/contracts";
+import type { ThreadTokenUsageSnapshot, ToolLifecycleItemType } from "@t3tools/contracts";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -80,6 +80,15 @@ export interface AcpPermissionRequest {
   readonly toolCall?: AcpToolCallState;
 }
 
+export interface AcpAvailableCommand {
+  readonly name: string;
+  readonly description?: string;
+  readonly inputHint?: string;
+}
+
+export type AcpContentStreamKind = "assistant_text" | "reasoning_text";
+export type AcpContentItemType = "assistant_message" | "reasoning";
+
 export type AcpParsedSessionEvent =
   | {
       readonly _tag: "ModeChanged";
@@ -88,10 +97,12 @@ export type AcpParsedSessionEvent =
   | {
       readonly _tag: "AssistantItemStarted";
       readonly itemId: string;
+      readonly itemType: AcpContentItemType;
     }
   | {
       readonly _tag: "AssistantItemCompleted";
       readonly itemId: string;
+      readonly itemType: AcpContentItemType;
     }
   | {
       readonly _tag: "PlanUpdated";
@@ -107,6 +118,17 @@ export type AcpParsedSessionEvent =
       readonly _tag: "ContentDelta";
       readonly itemId?: string;
       readonly text: string;
+      readonly streamKind: AcpContentStreamKind;
+      readonly rawPayload: unknown;
+    }
+  | {
+      readonly _tag: "AvailableCommandsUpdated";
+      readonly commands: ReadonlyArray<AcpAvailableCommand>;
+      readonly rawPayload: unknown;
+    }
+  | {
+      readonly _tag: "TokenUsageUpdated";
+      readonly usage: ThreadTokenUsageSnapshot;
       readonly rawPayload: unknown;
     };
 
@@ -458,6 +480,137 @@ export function sessionUpdateIsReplay(params: EffectAcpSchema.SessionNotificatio
   return isRecord(meta) && meta.isReplay === true;
 }
 
+function asNonNegativeInt(value: unknown): number | undefined {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+    return undefined;
+  }
+  return Math.round(value);
+}
+
+function readMetaNumber(
+  meta: Record<string, unknown> | null | undefined,
+  keys: ReadonlyArray<string>,
+): number | undefined {
+  if (!meta) {
+    return undefined;
+  }
+  for (const key of keys) {
+    const value = asNonNegativeInt(meta[key]);
+    if (value !== undefined) {
+      return value;
+    }
+  }
+  return undefined;
+}
+
+export function parseAvailableCommands(
+  commands: ReadonlyArray<EffectAcpSchema.AvailableCommand> | null | undefined,
+): ReadonlyArray<AcpAvailableCommand> {
+  if (!commands) {
+    return [];
+  }
+  const parsed: Array<AcpAvailableCommand> = [];
+  const seen = new Set<string>();
+  for (const command of commands) {
+    const name = command.name.trim().replace(/^\//, "");
+    if (!name || seen.has(name)) {
+      continue;
+    }
+    seen.add(name);
+    const description = command.description.trim() || undefined;
+    const inputHint = command.input?.hint.trim() || undefined;
+    parsed.push({
+      name,
+      ...(description ? { description } : {}),
+      ...(inputHint ? { inputHint } : {}),
+    });
+  }
+  return parsed;
+}
+
+export function tokenUsageFromAcpUsageUpdate(update: {
+  readonly used: number;
+  readonly size: number;
+  readonly _meta?: { readonly [key: string]: unknown } | null;
+}): ThreadTokenUsageSnapshot | undefined {
+  const usedTokens = asNonNegativeInt(update.used);
+  if (usedTokens === undefined || usedTokens <= 0) {
+    return undefined;
+  }
+  const maxTokens = asNonNegativeInt(update.size);
+  const meta = isRecord(update._meta) ? update._meta : undefined;
+  const inputTokens = readMetaNumber(meta, ["inputTokens", "input_tokens"]);
+  const cachedInputTokens = readMetaNumber(meta, [
+    "cachedInputTokens",
+    "cached_input_tokens",
+    "cachedReadTokens",
+    "cached_read_tokens",
+  ]);
+  const outputTokens = readMetaNumber(meta, ["outputTokens", "output_tokens"]);
+  const reasoningOutputTokens = readMetaNumber(meta, [
+    "reasoningOutputTokens",
+    "reasoning_output_tokens",
+    "thoughtTokens",
+    "thought_tokens",
+  ]);
+  return {
+    usedTokens,
+    ...(maxTokens !== undefined && maxTokens > 0 ? { maxTokens } : {}),
+    ...(inputTokens !== undefined ? { inputTokens } : {}),
+    ...(cachedInputTokens !== undefined ? { cachedInputTokens } : {}),
+    ...(outputTokens !== undefined ? { outputTokens } : {}),
+    ...(reasoningOutputTokens !== undefined ? { reasoningOutputTokens } : {}),
+  };
+}
+
+function tokenUsageFromSessionInfoMeta(
+  meta: { readonly [key: string]: unknown } | null | undefined,
+): ThreadTokenUsageSnapshot | undefined {
+  if (!isRecord(meta)) {
+    return undefined;
+  }
+  const used = meta.used ?? meta.usedTokens ?? meta.used_tokens;
+  const size = meta.size ?? meta.maxTokens ?? meta.max_tokens ?? meta.contextWindow;
+  if (typeof used !== "number") {
+    return undefined;
+  }
+  return tokenUsageFromAcpUsageUpdate({
+    used,
+    size: typeof size === "number" ? size : 0,
+    _meta: meta,
+  });
+}
+
+export function tokenUsageFromAcpPromptUsage(
+  usage: EffectAcpSchema.Usage,
+  previous?: ThreadTokenUsageSnapshot,
+): ThreadTokenUsageSnapshot {
+  const lastUsedTokens = asNonNegativeInt(usage.totalTokens) ?? 0;
+  const inputTokens = asNonNegativeInt(usage.inputTokens);
+  const outputTokens = asNonNegativeInt(usage.outputTokens);
+  const cachedInputTokens = asNonNegativeInt(usage.cachedReadTokens ?? undefined);
+  const reasoningOutputTokens = asNonNegativeInt(usage.thoughtTokens ?? undefined);
+  return {
+    usedTokens:
+      previous?.usedTokens && previous.usedTokens > 0 ? previous.usedTokens : lastUsedTokens,
+    ...(previous?.maxTokens ? { maxTokens: previous.maxTokens } : {}),
+    ...(previous?.totalProcessedTokens !== undefined
+      ? { totalProcessedTokens: previous.totalProcessedTokens }
+      : {}),
+    ...(inputTokens !== undefined ? { inputTokens } : {}),
+    ...(cachedInputTokens !== undefined ? { cachedInputTokens } : {}),
+    ...(outputTokens !== undefined ? { outputTokens } : {}),
+    ...(reasoningOutputTokens !== undefined ? { reasoningOutputTokens } : {}),
+    ...(lastUsedTokens > 0 ? { lastUsedTokens } : {}),
+    ...(inputTokens !== undefined ? { lastInputTokens: inputTokens } : {}),
+    ...(cachedInputTokens !== undefined ? { lastCachedInputTokens: cachedInputTokens } : {}),
+    ...(outputTokens !== undefined ? { lastOutputTokens: outputTokens } : {}),
+    ...(reasoningOutputTokens !== undefined
+      ? { lastReasoningOutputTokens: reasoningOutputTokens }
+      : {}),
+  };
+}
+
 export interface SessionLoadGate {
   readonly active: boolean;
   readonly lastActivityAtMillis: number | undefined;
@@ -569,6 +722,51 @@ export function parseSessionUpdateEvent(params: EffectAcpSchema.SessionNotificat
         events.push({
           _tag: "ContentDelta",
           text: upd.content.text,
+          streamKind: "assistant_text",
+          rawPayload: params,
+        });
+      }
+      break;
+    }
+    case "agent_thought_chunk": {
+      if (upd.content.type === "text" && upd.content.text.length > 0) {
+        events.push({
+          _tag: "ContentDelta",
+          text: upd.content.text,
+          streamKind: "reasoning_text",
+          rawPayload: params,
+        });
+      }
+      break;
+    }
+    case "available_commands_update": {
+      const commands = parseAvailableCommands(upd.availableCommands);
+      if (commands.length > 0) {
+        events.push({
+          _tag: "AvailableCommandsUpdated",
+          commands,
+          rawPayload: params,
+        });
+      }
+      break;
+    }
+    case "usage_update": {
+      const usage = tokenUsageFromAcpUsageUpdate(upd);
+      if (usage) {
+        events.push({
+          _tag: "TokenUsageUpdated",
+          usage,
+          rawPayload: params,
+        });
+      }
+      break;
+    }
+    case "session_info_update": {
+      const usage = tokenUsageFromSessionInfoMeta(upd._meta);
+      if (usage) {
+        events.push({
+          _tag: "TokenUsageUpdated",
+          usage,
           rawPayload: params,
         });
       }

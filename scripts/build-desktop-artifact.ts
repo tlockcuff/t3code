@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import * as NodeModule from "node:module";
+import * as NodeFSP from "node:fs/promises";
 
 import { fromYaml } from "@t3tools/shared/schemaYaml";
 import { HostProcessPlatform } from "@t3tools/shared/hostProcess";
@@ -422,6 +423,31 @@ export class DesktopBuildNoArtifactsProducedError extends Schema.TaggedErrorClas
 ) {
   override get message(): string {
     return `Build completed but no files were produced in ${this.distPath}`;
+  }
+}
+
+export class DesktopAppBundleCopyError extends Schema.TaggedErrorClass<DesktopAppBundleCopyError>()(
+  "DesktopAppBundleCopyError",
+  {
+    from: Schema.String,
+    to: Schema.String,
+    detail: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `Failed to copy macOS app bundle from ${this.from} to ${this.to}: ${this.detail}`;
+  }
+}
+
+export class DesktopAppBundleFrameworkMissingError extends Schema.TaggedErrorClass<DesktopAppBundleFrameworkMissingError>()(
+  "DesktopAppBundleFrameworkMissingError",
+  {
+    appPath: Schema.String,
+    frameworkPath: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `Copied app bundle at ${this.appPath} is missing ${this.frameworkPath}. Electron framework symlinks were not preserved.`;
   }
 }
 
@@ -1525,6 +1551,51 @@ export function resolveDesktopProductName(version: string): string {
  * electron-builder `dir` output nests the `.app` under `mac/`, `mac-arm64/`, or
  * `mac-x64/`. Walk one level to collect those bundles for local install copy-out.
  */
+export const MAC_ELECTRON_FRAMEWORK_BINARY =
+  "Contents/Frameworks/Electron Framework.framework/Electron Framework";
+
+/**
+ * Copy a directory tree without rewriting relative symlinks to absolute paths.
+ * Effect `FileSystem.copy` resolves framework links to the temp stage; after
+ * that stage is deleted the packaged app fails to load Electron Framework.
+ */
+export const copyDirectoryPreservingSymlinks = Effect.fn("copyDirectoryPreservingSymlinks")(
+  function* (from: string, to: string) {
+    const fs = yield* FileSystem.FileSystem;
+    if (yield* fs.exists(to)) {
+      yield* fs.remove(to, { recursive: true });
+    }
+    yield* Effect.tryPromise({
+      try: () =>
+        NodeFSP.cp(from, to, {
+          recursive: true,
+          verbatimSymlinks: true,
+          force: true,
+        }),
+      catch: (cause) =>
+        new DesktopAppBundleCopyError({
+          from,
+          to,
+          detail: cause instanceof Error ? cause.message : String(cause),
+        }),
+    });
+  },
+);
+
+export const assertMacAppBundleHasElectronFramework = Effect.fn(
+  "assertMacAppBundleHasElectronFramework",
+)(function* (appPath: string) {
+  const path = yield* Path.Path;
+  const fs = yield* FileSystem.FileSystem;
+  const frameworkPath = path.join(appPath, MAC_ELECTRON_FRAMEWORK_BINARY);
+  if (!(yield* fs.exists(frameworkPath))) {
+    return yield* new DesktopAppBundleFrameworkMissingError({
+      appPath,
+      frameworkPath,
+    });
+  }
+});
+
 export function resolveMacAppBundlePaths(
   joinPath: (...parts: string[]) => string,
   stageDistDir: string,
@@ -2122,10 +2193,8 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
     );
     for (const from of appBundles) {
       const to = path.join(options.outputDir, path.basename(from));
-      if (yield* fs.exists(to)) {
-        yield* fs.remove(to, { recursive: true });
-      }
-      yield* fs.copy(from, to);
+      yield* copyDirectoryPreservingSymlinks(from, to);
+      yield* assertMacAppBundleHasElectronFramework(to);
       copiedArtifacts.push(to);
     }
   }
