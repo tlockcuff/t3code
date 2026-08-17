@@ -1,7 +1,7 @@
 import * as Notifications from "expo-notifications";
 import * as Effect from "effect/Effect";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
-import { Alert, Linking } from "react-native";
+import { Alert, Linking, Platform } from "react-native";
 
 import {
   isAtomCommandInterrupted,
@@ -19,6 +19,7 @@ import {
 } from "../agent-awareness/remoteRegistration";
 import { runtime } from "../../lib/runtime";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
+import { resolveAgentAwarenessPlatformPresentation } from "./SettingsRouteScreen.logic";
 
 type NotificationStatus = "checking" | "enabled" | "disabled" | "unsupported";
 
@@ -144,13 +145,18 @@ export function DeviceNotificationsRow() {
   // Personal-team builds have no push entitlement, so nothing can be delivered
   // regardless of the local permission or registration state.
   const pushAvailable = supportsAgentAwarenessPush();
+  const platform = resolveAgentAwarenessPlatformPresentation(Platform.OS);
   return (
     <SettingsSwitchRow
       icon="bell.badge"
       label="Device Notifications"
       disabled={
-        !pushAvailable || notificationStatus === "checking" || notificationStatus === "unsupported"
+        !platform.supported ||
+        !pushAvailable ||
+        notificationStatus === "checking" ||
+        notificationStatus === "unsupported"
       }
+      subtitle={platform.subtitle}
       value={pushAvailable && notificationStatus === "enabled" && deviceRegistered}
       onValueChange={onValueChange}
     />

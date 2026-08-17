@@ -35,15 +35,14 @@ const setup = (trial: boolean) =>
   Layer.effectDiscard(
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
+      // CLI and server write from separate processes; wait rather than fail with SQLITE_BUSY.
+      yield* sql`PRAGMA busy_timeout = 5000;`;
       yield* sql`PRAGMA foreign_keys = ON;`;
       if (!trial) {
         yield* sql`PRAGMA journal_mode = WAL;`;
         // NORMAL is safe under WAL (a crash can only lose the last transaction,
         // never corrupt the DB) and avoids an fsync per commit.
         yield* sql`PRAGMA synchronous = NORMAL;`;
-        // The CLI opens the same DB file as the server; without a busy timeout a
-        // concurrent writer fails instantly on SQLITE_BUSY instead of waiting.
-        yield* sql`PRAGMA busy_timeout = 5000;`;
         yield* runMigrations();
       }
     }),
