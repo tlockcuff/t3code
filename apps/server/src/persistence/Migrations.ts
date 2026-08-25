@@ -67,6 +67,10 @@ import Migration0044 from "./Migrations/038_ProjectionThreadsPinOrderKey.ts";
 import Migration0045 from "./Migrations/039_ProjectionProjectsDefaultThreadEnvMode.ts";
 // Upstream project favicon path (was 040 on main) appended as 046 for this fork.
 import Migration0046 from "./Migrations/040_ProjectionProjectFaviconPath.ts";
+// Upstream auth session client connection (was 041 on main) appended as 047 for this fork.
+import Migration0047 from "./Migrations/041_AuthSessionClientConnection.ts";
+// Upstream thread linked pull request (was 042 on main) appended as 048 for this fork.
+import Migration0048 from "./Migrations/042_ProjectionThreadLinkedPullRequest.ts";
 
 /**
  * Migration loader with all migrations defined inline.
@@ -125,6 +129,8 @@ export const migrationEntries = [
   [44, "ProjectionThreadsPinOrderKey", Migration0044],
   [45, "ProjectionProjectsDefaultThreadEnvMode", Migration0045],
   [46, "ProjectionProjectFaviconPath", Migration0046],
+  [47, "AuthSessionClientConnection", Migration0047],
+  [48, "ProjectionThreadLinkedPullRequest", Migration0048],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

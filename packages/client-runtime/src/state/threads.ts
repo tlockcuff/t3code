@@ -949,6 +949,7 @@ export * from "./archivedThreads.ts";
 export * from "./checkpointDiff.ts";
 export * from "./composerPathSearch.ts";
 export * from "./threadCommands.ts";
+export * from "./threadFeedback.ts";
 export * from "./threadDetail.ts";
 export * from "./threadReducer.ts";
 export * from "./threadRetention.ts";
