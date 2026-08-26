@@ -71,6 +71,8 @@ import Migration0046 from "./Migrations/040_ProjectionProjectFaviconPath.ts";
 import Migration0047 from "./Migrations/041_AuthSessionClientConnection.ts";
 // Upstream thread linked pull request (was 042 on main) appended as 048 for this fork.
 import Migration0048 from "./Migrations/042_ProjectionThreadLinkedPullRequest.ts";
+// Upstream unsettled-at (was 043 on main) appended as 049 for this fork.
+import Migration0049 from "./Migrations/043_ProjectionThreadsUnsettledAt.ts";
 
 /**
  * Migration loader with all migrations defined inline.
@@ -131,6 +133,7 @@ export const migrationEntries = [
   [46, "ProjectionProjectFaviconPath", Migration0046],
   [47, "AuthSessionClientConnection", Migration0047],
   [48, "ProjectionThreadLinkedPullRequest", Migration0048],
+  [49, "ProjectionThreadsUnsettledAt", Migration0049],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
