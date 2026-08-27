@@ -94,6 +94,29 @@ describe("ClientSettings word wrap", () => {
   });
 });
 
+describe("ClientSettings read aloud", () => {
+  it("defaults to the engine voice at normal speed", () => {
+    expect(decodeClientSettings({}).ttsVoiceUri).toBe("");
+    expect(decodeClientSettings({}).ttsRate).toBe(1);
+  });
+
+  it.each([0.49, 2.01, Number.NaN])("rejects an invalid TTS rate: %s", (value) => {
+    expect(() => decodeClientSettings({ ttsRate: value })).toThrow();
+    expect(() => decodeClientSettingsPatch({ ttsRate: value })).toThrow();
+  });
+
+  it.each([0.5, 1, 1.5, 2])("accepts a TTS rate in range: %s", (value) => {
+    expect(decodeClientSettings({ ttsRate: value }).ttsRate).toBe(value);
+    expect(decodeClientSettingsPatch({ ttsRate: value }).ttsRate).toBe(value);
+  });
+
+  it("accepts a persisted local voice identifier", () => {
+    expect(
+      decodeClientSettings({ ttsVoiceUri: "com.apple.voice.compact.en-US.Samantha" }).ttsVoiceUri,
+    ).toBe("com.apple.voice.compact.en-US.Samantha");
+  });
+});
+
 describe("ClientSettings glass opacity", () => {
   it("defaults to a readable translucent surface", () => {
     expect(decodeClientSettings({}).glassOpacity).toBe(80);

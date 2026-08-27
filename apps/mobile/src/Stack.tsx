@@ -52,6 +52,7 @@ import {
 import { NewTaskFlowProvider } from "./features/threads/new-task-flow-provider";
 import { NewTaskRouteScreen } from "./features/threads/NewTaskRouteScreen";
 import { SettingsAppearanceRouteScreen } from "./features/settings/SettingsAppearanceRouteScreen";
+import { SettingsTtsRouteScreen } from "./features/settings/SettingsTtsRouteScreen";
 import { SettingsClientStorageRouteScreen } from "./features/settings/SettingsClientStorageRouteScreen";
 import { SettingsUsageRouteScreen } from "./features/settings/SettingsUsageRouteScreen";
 import { SettingsAuthRouteScreen } from "./features/settings/SettingsAuthRouteScreen";
@@ -177,6 +178,13 @@ const SettingsContentStack = createNativeStackNavigator({
       linking: "appearance",
       options: {
         title: "Appearance",
+      },
+    }),
+    SettingsTts: createNativeStackScreen({
+      screen: SettingsTtsRouteScreen,
+      linking: "read-aloud",
+      options: {
+        title: "Read aloud",
       },
     }),
     SettingsUsage: createNativeStackScreen({

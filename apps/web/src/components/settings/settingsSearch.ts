@@ -127,6 +127,23 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/general",
   },
   {
+    id: "read-aloud",
+    title: "Read aloud",
+    to: "/settings/general",
+  },
+  {
+    id: "read-aloud-voice",
+    title: "Read aloud voice",
+    to: "/settings/general",
+    targetId: "read-aloud",
+  },
+  {
+    id: "read-aloud-speed",
+    title: "Read aloud speed",
+    to: "/settings/general",
+    targetId: "read-aloud",
+  },
+  {
     id: "hide-whitespace-changes",
     title: "Hide whitespace changes",
     to: "/settings/general",

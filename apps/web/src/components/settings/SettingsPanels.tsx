@@ -161,6 +161,7 @@ import {
 import { searchableSetting } from "./settingsSearch";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { NotificationsSettingsSection } from "./NotificationsSettingsSection";
+import { TtsSettingsSection } from "./TtsSettingsSection";
 
 const ENVIRONMENT_IDENTIFICATION_LABELS: Record<EnvironmentIdentificationMode, string> = {
   artwork: "Artwork",
@@ -567,6 +568,10 @@ export function useSettingsRestore(onRestored?: () => void) {
       settings.notifyOnFailure !== DEFAULT_UNIFIED_SETTINGS.notifyOnFailure
         ? ["Notifications"]
         : []),
+      ...(settings.ttsVoiceUri !== DEFAULT_UNIFIED_SETTINGS.ttsVoiceUri ||
+      settings.ttsRate !== DEFAULT_UNIFIED_SETTINGS.ttsRate
+        ? ["Read aloud"]
+        : []),
       ...(settings.confirmQuit !== DEFAULT_UNIFIED_SETTINGS.confirmQuit
         ? ["Quit confirmation"]
         : []),
@@ -587,6 +592,8 @@ export function useSettingsRestore(onRestored?: () => void) {
       settings.notifyOnCompletion,
       settings.notifyOnFailure,
       settings.notifyOnInput,
+      settings.ttsRate,
+      settings.ttsVoiceUri,
       settings.autoOpenPlanSidebar,
       settings.browserDefaultViewport,
       settings.browserDefaultZoomFactor,
@@ -725,6 +732,8 @@ export function useSettingsRestore(onRestored?: () => void) {
       notifyOnApproval: DEFAULT_UNIFIED_SETTINGS.notifyOnApproval,
       notifyOnInput: DEFAULT_UNIFIED_SETTINGS.notifyOnInput,
       notifyOnFailure: DEFAULT_UNIFIED_SETTINGS.notifyOnFailure,
+      ttsVoiceUri: DEFAULT_UNIFIED_SETTINGS.ttsVoiceUri,
+      ttsRate: DEFAULT_UNIFIED_SETTINGS.ttsRate,
       fontFamilySans: DEFAULT_UNIFIED_SETTINGS.fontFamilySans,
       fontFamilyComposer: DEFAULT_UNIFIED_SETTINGS.fontFamilyComposer,
       fontFamilyCode: DEFAULT_UNIFIED_SETTINGS.fontFamilyCode,
@@ -2602,6 +2611,8 @@ export function GeneralSettingsPanel() {
           );
         })}
       </SettingsSection>
+
+      <TtsSettingsSection settings={settings} updateSettings={updateSettings} />
 
       <NotificationsSettingsSection settings={settings} updateSettings={updateSettings} />
 

@@ -47,6 +47,7 @@ import {
   SettingsIcon,
   SquarePenIcon,
   TextSearchIcon,
+  Volume2Icon,
 } from "lucide-react";
 import {
   useCallback,
@@ -66,6 +67,7 @@ import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
 import { useDesktopLocalBootstraps } from "../connection/useDesktopLocalBootstraps";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useClientSettings, usePrimarySettings } from "../hooks/useSettings";
+import { isTtsSupported, stopTts, toggleTtsPause, useTtsPlaybackStore } from "../lib/ttsPlayback";
 import { useTheme } from "../hooks/useTheme";
 import { readLocalApi } from "../localApi";
 import { desktopLocalBackendId } from "../connection/desktopLocal";
@@ -593,6 +595,7 @@ function OpenCommandPaletteDialog(props: {
   const threads = useThreadShells();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const { theme, themeHalves, resolvedTheme } = useTheme();
+  const ttsStatus = useTtsPlaybackStore((state) => state.status);
   const providers = useAtomValue(primaryServerProvidersAtom);
   const providerEntryByEnvironmentAndInstanceId = useMemo(() => {
     const map = new Map<string, ProviderInstanceEntry>();
@@ -1612,6 +1615,31 @@ function OpenCommandPaletteDialog(props: {
       });
     },
   });
+
+  if (isTtsSupported() && ttsStatus !== "idle") {
+    if (ttsStatus === "playing" || ttsStatus === "paused") {
+      actionItems.push({
+        kind: "action",
+        value: "action:tts-pause",
+        searchTerms: ["pause", "resume", "read aloud", "tts", "speech"],
+        title: ttsStatus === "paused" ? "Resume reading aloud" : "Pause reading aloud",
+        icon: <Volume2Icon className={ITEM_ICON_CLASS} />,
+        run: async () => {
+          toggleTtsPause();
+        },
+      });
+    }
+    actionItems.push({
+      kind: "action",
+      value: "action:tts-stop",
+      searchTerms: ["stop", "read aloud", "tts", "speech", "speaking"],
+      title: "Stop reading aloud",
+      icon: <Volume2Icon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        stopTts();
+      },
+    });
+  }
 
   actionItems.push({
     kind: "action",

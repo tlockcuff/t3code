@@ -152,6 +152,21 @@ export type NotificationVolume = typeof NotificationVolume.Type;
 export const DEFAULT_NOTIFICATION_VOLUME: NotificationVolume = 0.5;
 
 /**
+ * On-device text-to-speech. Empty voice URI uses the engine default (Kokoro
+ * Heart on web/desktop). Rate is a multiplier around 1.0 (half speed to double).
+ */
+export const TtsVoiceUri = Schema.String.check(Schema.isMaxLength(500));
+export type TtsVoiceUri = typeof TtsVoiceUri.Type;
+export const DEFAULT_TTS_VOICE_URI = "";
+export const MIN_TTS_RATE = 0.5;
+export const MAX_TTS_RATE = 2;
+export const TtsRate = Schema.Number.check(
+  Schema.isBetween({ minimum: MIN_TTS_RATE, maximum: MAX_TTS_RATE }),
+);
+export type TtsRate = typeof TtsRate.Type;
+export const DEFAULT_TTS_RATE: TtsRate = 1;
+
+/**
  * A user-chosen font family (a single name or a comma-separated list). Empty
  * means "use the app default"; clients compose their own fallback stacks.
  */
@@ -178,6 +193,13 @@ export const ClientSettingsSchema = Schema.Struct({
   notificationVolume: NotificationVolume.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_NOTIFICATION_VOLUME)),
   ),
+  /**
+   * Voice identifier from the local speech engine (Kokoro id on web/desktop).
+   * Empty uses the engine default. Client-local because playback happens on
+   * the listening device.
+   */
+  ttsVoiceUri: TtsVoiceUri.pipe(Schema.withDecodingDefault(Effect.succeed(DEFAULT_TTS_VOICE_URI))),
+  ttsRate: TtsRate.pipe(Schema.withDecodingDefault(Effect.succeed(DEFAULT_TTS_RATE))),
   /** Post an OS desktop notification when a thread reaches a notify-worthy phase. */
   desktopNotificationsEnabled: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
@@ -960,6 +982,8 @@ export const ClientSettingsPatch = Schema.Struct({
   notificationSoundEnabled: Schema.optionalKey(Schema.Boolean),
   notificationSound: Schema.optionalKey(NotificationSound),
   notificationVolume: Schema.optionalKey(NotificationVolume),
+  ttsVoiceUri: Schema.optionalKey(TtsVoiceUri),
+  ttsRate: Schema.optionalKey(TtsRate),
   desktopNotificationsEnabled: Schema.optionalKey(Schema.Boolean),
   notifyOnCompletion: Schema.optionalKey(Schema.Boolean),
   notifyOnApproval: Schema.optionalKey(Schema.Boolean),

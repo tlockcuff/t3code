@@ -35,6 +35,8 @@ export function FontSizeSliderRow(props: {
   readonly step: number;
   readonly value: number;
   readonly onChange: (value: number) => void;
+  readonly minIcon?: SymbolName;
+  readonly maxIcon?: SymbolName;
 }) {
   const icon = useThemeColor("--color-icon");
   const iconMuted = String(useThemeColor("--color-icon-muted"));
@@ -150,7 +152,7 @@ export function FontSizeSliderRow(props: {
       </View>
       <View className="flex-row items-center gap-3">
         <SymbolView
-          name="textformat.size.smaller"
+          name={props.minIcon ?? "textformat.size.smaller"}
           size={15}
           tintColor={iconMuted}
           type="monochrome"
@@ -202,7 +204,7 @@ export function FontSizeSliderRow(props: {
           </View>
         </GestureDetector>
         <SymbolView
-          name="textformat.size.larger"
+          name={props.maxIcon ?? "textformat.size.larger"}
           size={22}
           tintColor={iconMuted}
           type="monochrome"

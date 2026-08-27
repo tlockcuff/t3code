@@ -234,6 +234,30 @@
     "./claudeCompaction": {
       "types": "./src/claudeCompaction.ts",
       "import": "./src/claudeCompaction.ts"
+    },
+    "./speech": {
+      "types": "./src/speech.ts",
+      "import": "./src/speech.ts"
+    },
+    "./ttsController": {
+      "types": "./src/ttsController.ts",
+      "import": "./src/ttsController.ts"
+    },
+    "./kokoroVoices": {
+      "types": "./src/kokoroVoices.ts",
+      "import": "./src/kokoroVoices.ts"
+    },
+    "./wav": {
+      "types": "./src/wav.ts",
+      "import": "./src/wav.ts"
+    },
+    "./ttsBuffer": {
+      "types": "./src/ttsBuffer.ts",
+      "import": "./src/ttsBuffer.ts"
+    },
+    "./ttsAudio": {
+      "types": "./src/ttsAudio.ts",
+      "import": "./src/ttsAudio.ts"
     }
   },
   "scripts": {

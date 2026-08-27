@@ -13,6 +13,8 @@ import pkg from "./package.json" with { type: "json" };
 import { DEV_PROXIED_PATH_PREFIXES } from "@t3tools/shared/devProxy";
 
 import { loadRepoEnv } from "../../scripts/lib/public-config";
+// @ts-expect-error JS Vite plugin, loaded by Node at config time.
+import { serveOnnxWasmPlugin } from "./vite.onnx-wasm-plugin.mjs";
 
 const repoEnv = loadRepoEnv();
 Object.assign(process.env, repoEnv);
@@ -155,6 +157,7 @@ export default defineConfig(() => {
   return {
     assetsInclude: ["**/*.wasm"],
     plugins: [
+      serveOnnxWasmPlugin(),
       devCompressionPlugin(),
       tanstackRouter(),
       react(),
@@ -172,14 +175,19 @@ export default defineConfig(() => {
       include: [
         "@clerk/clerk-js",
         "@clerk/react/internal",
+        "@huggingface/transformers",
         "@pierre/diffs",
         "@pierre/diffs/editor",
         "@pierre/diffs/react",
         "@pierre/diffs/worker/worker.js",
         "effect/Array",
         "effect/Order",
+        "kokoro-js",
         "react-dom/client",
       ],
+    },
+    worker: {
+      format: "es" as const,
     },
     define: {
       // In dev mode, tell the web app where the WebSocket server lives

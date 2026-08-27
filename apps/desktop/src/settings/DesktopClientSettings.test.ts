@@ -21,6 +21,8 @@ const clientSettings: ClientSettings = {
   notificationSoundEnabled: false,
   notificationSound: "chime",
   notificationVolume: 0.5,
+  ttsVoiceUri: "",
+  ttsRate: 1,
   desktopNotificationsEnabled: false,
   notifyOnCompletion: true,
   notifyOnApproval: true,
