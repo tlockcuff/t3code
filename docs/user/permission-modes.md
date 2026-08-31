@@ -26,6 +26,9 @@ unattended until it finishes or asks a question of its own.
 Approvals appear inline in the conversation. Approve or reject one and the agent continues from
 there.
 
+For Grok, **Always allow this session** remembers the matching command or tool input. Other
+actions still ask for approval. It does not change the thread to **Full access**.
+
 ## Choosing a Mode
 
 Use **Full access** for work in a worktree or a sandbox you can throw away.
@@ -42,8 +45,8 @@ Each provider maps these modes onto its own approval and sandbox settings. Codex
 translates the mode into its approval policy and sandbox level, so **Supervised** runs the CLI
 with prompting enabled and a restricted workspace while **Full access** disables both. Grok
 maps **Full access** to Grok's always-approve session, **Auto** to Grok auto, and **Supervised**
-to Grok's ask mode. Plan mode is available on Grok threads and uses Grok's own plan session.
-The labels above describe what you get; the exact per-provider translation is internal and may
-change.
+to Grok's ask mode even if your Grok CLI config is set to always-approve. Plan mode is available
+on Grok threads and uses Grok's own plan session. The labels above describe what you get; the
+exact per-provider translation is internal and may change.
 
 Mobile offers the same four modes with the same labels and descriptions.

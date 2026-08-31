@@ -16,7 +16,7 @@ import { AndroidScreenHeader } from "../../components/AndroidScreenHeader";
 import { AppText as Text } from "../../components/AppText";
 import { SymbolView } from "../../components/AppSymbol";
 import { NativeStackScreenOptions } from "../../native/StackHeader";
-import { useThemeColor } from "../../lib/useThemeColor";
+import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { listTtsVoices, previewTts, subscribeTtsVoices } from "../../lib/ttsPlayback";
 import { mobilePreferencesAtom, updateMobilePreferencesAtom } from "../../state/preferences";
 import { FontSizeSliderRow } from "./appearance/components/FontSizeSliderRow";
@@ -25,7 +25,7 @@ import { SettingsSection } from "./components/SettingsSection";
 export function SettingsTtsRouteScreen() {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
-  const icon = useThemeColor("--color-icon");
+  const icon = useUniwindTheme()["--color-icon"];
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
   const savePreferences = useAtomSet(updateMobilePreferencesAtom);
   const [voices, setVoices] = useState(() => listTtsVoices());

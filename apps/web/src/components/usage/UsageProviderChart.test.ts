@@ -86,8 +86,6 @@ describe("buildDayColumns", () => {
     expect(first?.bands).toEqual([
       { provider: "codex", value: 10 },
       { provider: "claude", value: 20 },
-      // Providers with no spend on the day are zero-filled so the band order
-      // stays stable across days.
       { provider: "grok", value: 0 },
     ]);
   });

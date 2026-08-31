@@ -566,6 +566,8 @@ const taskAgentLinkageFields = {
    * fall back to client-side heuristics.
    */
   agentKind: Schema.optional(Schema.Literals(["agent", "background"])),
+  /** Subagent type that owns this task (e.g. `code-reviewer`), when known. */
+  subagentType: Schema.optional(TrimmedNonEmptyStringSchema),
   /**
    * Owning agent when the task itself was launched from inside a subagent
    * (e.g. a subagent's background shell). Clients treat such tasks as

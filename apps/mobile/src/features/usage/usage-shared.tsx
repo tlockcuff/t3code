@@ -11,7 +11,7 @@ import { useMemo } from "react";
 import { View } from "react-native";
 
 import { AppText as Text } from "../../components/AppText";
-import { useThemeColor } from "../../lib/useThemeColor";
+import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { useServerConfigs } from "../../state/entities";
 
 // Urgency always keys off remaining capacity, matching web. Mobile has no
@@ -19,11 +19,12 @@ import { useServerConfigs } from "../../state/entities";
 const WARNING_COLOR = "#d97706";
 
 export function useUsageColors() {
+  const theme = useUniwindTheme();
   return {
-    muted: String(useThemeColor("--color-foreground-muted")),
-    danger: String(useThemeColor("--color-danger")),
-    primary: String(useThemeColor("--color-primary")),
-    track: String(useThemeColor("--color-border")),
+    muted: String(theme["--color-foreground-muted"]),
+    danger: String(theme["--color-danger"]),
+    primary: String(theme["--color-primary"]),
+    track: String(theme["--color-border"]),
   };
 }
 

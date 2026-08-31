@@ -1,8 +1,8 @@
 /**
  * Pure parsers for the provider CLIs' on-disk session transcripts.
  *
- * Both parsers are line-at-a-time reducers so callers can stream large files
- * without materialising them. Neither touches the filesystem.
+ * Each parser is a line-at-a-time reducer so callers can stream large files
+ * without materialising them. None of them touch the filesystem.
  *
  * @module usageTranscripts
  */
@@ -68,21 +68,20 @@ export function totalTokens(totals: UsageTokenTotals): number {
  * an order of magnitude.
  */
 export function mightCarryUsage(line: string, provider: UsageProviderKind): boolean {
-  switch (provider) {
-    case "claude":
-      return line.includes('"usage"');
-    case "codex":
-      return line.includes('"token_count"');
-    case "grok":
-      // Model attribution rides earlier log lines; usage lands on inference_done.
-      return (
-        line.includes("inference_done") ||
-        line.includes("model catalog") ||
-        line.includes("model changed") ||
-        line.includes("model switch") ||
-        line.includes("subagent model")
-      );
-  }
+  if (provider === "claude") return line.includes('"usage"');
+  if (provider === "grok") return line.includes('"turn_completed"');
+  return line.includes('"token_count"');
+}
+
+/**
+ * Grok reports cost in integer ticks where `1 USD = 10^10` ticks. See Grok
+ * headless `total_cost_usd_ticks`. Convert to dollars for pricing.
+ */
+export const GROK_COST_USD_TICKS_PER_DOLLAR = 10_000_000_000;
+
+export function grokCostTicksToUsd(ticks: unknown): number | null {
+  if (typeof ticks !== "number" || !Number.isFinite(ticks) || ticks < 0) return null;
+  return ticks / GROK_COST_USD_TICKS_PER_DOLLAR;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -312,119 +311,178 @@ export function parseCodexLine(line: string, state: CodexScanState): UsageRecord
 }
 
 /* -------------------------------------------------------------------------- */
-/* Grok CLI                                                                   */
+/* Grok Build                                                                 */
 /* -------------------------------------------------------------------------- */
 
+interface GrokUsageTotals {
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  readonly cachedReadTokens: number;
+  readonly cacheCreationTokens: number;
+  readonly reasoningTokens: number;
+  readonly costUsdTicks: number | null;
+}
+
+function readGrokUsageTotals(value: unknown): GrokUsageTotals | null {
+  if (typeof value !== "object" || value === null) return null;
+  const record = value as Record<string, unknown>;
+  return {
+    inputTokens: int(record["inputTokens"]),
+    outputTokens: int(record["outputTokens"]),
+    cachedReadTokens: int(record["cachedReadTokens"]),
+    cacheCreationTokens: int(record["cacheCreationTokens"]),
+    reasoningTokens: int(record["reasoningTokens"]),
+    costUsdTicks:
+      typeof record["costUsdTicks"] === "number" && Number.isFinite(record["costUsdTicks"])
+        ? record["costUsdTicks"]
+        : null,
+  };
+}
+
+function grokTotalsToUsage(totals: GrokUsageTotals): UsageTokenTotals {
+  const cachedInputTokens = totals.cachedReadTokens;
+  const cacheCreationTokens = totals.cacheCreationTokens;
+  // Grok reports `inputTokens` inclusive of the cached portion, matching Codex.
+  const uncachedInputTokens = Math.max(
+    0,
+    totals.inputTokens - cachedInputTokens - cacheCreationTokens,
+  );
+  const outputTokens = totals.outputTokens;
+  return {
+    uncachedInputTokens,
+    cachedInputTokens,
+    cacheCreationTokens,
+    outputTokens,
+    reasoningTokens: Math.min(outputTokens, totals.reasoningTokens),
+  };
+}
+
 /**
- * Rolling state for `~/.grok/logs/unified.jsonl`.
+ * Parses one line of a Grok Build `updates.jsonl` session log.
  *
- * Inference events carry token counts but no model id. The active model is
- * remembered per process id from earlier model-catalog / model-change lines so
- * each `shell.turn.inference_done` can be attributed.
+ * Usage lands on `turn_completed` session updates. Per-model breakdowns live
+ * under `usage.modelUsage`; when present each model becomes its own record.
+ *
+ * Returns every record for the line (0 or more). Callers stream line-by-line
+ * and flatten.
  */
-export interface GrokScanState {
-  /** pid → model id observed so far in this file. */
-  readonly modelByPid: Map<number, string>;
-}
-
-export function initialGrokScanState(): GrokScanState {
-  return { modelByPid: new Map() };
-}
-
-function extractGrokModelId(msg: string, ctx: Record<string, unknown>): string | null {
-  let raw: unknown;
-  switch (msg) {
-    case "model changed":
-      raw = ctx.model;
-      break;
-    case "model catalog: notifying clients":
-      raw = ctx.current_model_id;
-      break;
-    case "backend_search: model switch":
-      raw = ctx.model ?? ctx.current_model_id ?? ctx.model_id;
-      break;
-    case "subagent model resolved":
-      raw = ctx.model_id ?? ctx.model;
-      break;
-    default:
-      return null;
-  }
-  if (typeof raw !== "string") return null;
-  const model = raw.trim();
-  return model.length > 0 ? model : null;
-}
-
-/**
- * Feeds one line of the Grok unified log into `state`, returning a usage record
- * when the line is `shell.turn.inference_done` with a known model for its pid.
- */
-export function parseGrokLine(line: string, state: GrokScanState): UsageRecord | null {
+export function parseGrokLine(line: string): readonly UsageRecord[] {
   let parsed: unknown;
   try {
     parsed = JSON.parse(line);
   } catch {
-    return null;
+    return [];
   }
-  if (typeof parsed !== "object" || parsed === null) return null;
+  if (typeof parsed !== "object" || parsed === null) return [];
 
   const record = parsed as Record<string, unknown>;
-  const msg = typeof record["msg"] === "string" ? record["msg"].trim() : "";
-  if (msg.length === 0) return null;
+  const params = record["params"];
+  if (typeof params !== "object" || params === null) return [];
+  const paramsRecord = params as Record<string, unknown>;
 
-  const ctxRaw = record["ctx"];
-  const ctx =
-    typeof ctxRaw === "object" && ctxRaw !== null
-      ? (ctxRaw as Record<string, unknown>)
-      : ({} as Record<string, unknown>);
-  const pid =
-    typeof record["pid"] === "number" && Number.isFinite(record["pid"]) ? record["pid"] : null;
+  const update = paramsRecord["update"];
+  if (typeof update !== "object" || update === null) return [];
+  const updateRecord = update as Record<string, unknown>;
+  if (updateRecord["sessionUpdate"] !== "turn_completed") return [];
 
-  const modelFromEvent = extractGrokModelId(msg, ctx);
-  if (modelFromEvent !== null) {
-    if (pid !== null) state.modelByPid.set(pid, modelFromEvent);
-    return null;
+  const usage = updateRecord["usage"];
+  if (typeof usage !== "object" || usage === null) return [];
+  const usageRecord = usage as Record<string, unknown>;
+
+  const sessionId = typeof paramsRecord["sessionId"] === "string" ? paramsRecord["sessionId"] : "";
+  const promptId = typeof updateRecord["prompt_id"] === "string" ? updateRecord["prompt_id"] : null;
+
+  // Prefer the high-resolution agent clock; fall back to the outer unix seconds.
+  const meta = paramsRecord["_meta"];
+  let timestampMs: number | null = null;
+  if (typeof meta === "object" && meta !== null) {
+    const agentTimestampMs = (meta as Record<string, unknown>)["agentTimestampMs"];
+    if (typeof agentTimestampMs === "number" && Number.isFinite(agentTimestampMs)) {
+      timestampMs = agentTimestampMs;
+    }
+  }
+  if (timestampMs === null) {
+    const timestamp = record["timestamp"];
+    if (typeof timestamp === "number" && Number.isFinite(timestamp)) {
+      timestampMs = timestamp > 1e12 ? timestamp : timestamp * 1000;
+    }
+  }
+  if (timestampMs === null) return [];
+
+  const topLevel = readGrokUsageTotals(usageRecord);
+  if (topLevel === null) return [];
+
+  const modelUsage = usageRecord["modelUsage"];
+  const modelEntries: Array<{ model: string; totals: GrokUsageTotals }> = [];
+  if (typeof modelUsage === "object" && modelUsage !== null) {
+    for (const [model, raw] of Object.entries(modelUsage as Record<string, unknown>)) {
+      if (model.length === 0) continue;
+      const totals = readGrokUsageTotals(raw);
+      if (totals === null) continue;
+      modelEntries.push({ model, totals });
+    }
   }
 
-  if (msg !== "shell.turn.inference_done") return null;
+  if (modelEntries.length === 0) {
+    if (totalTokens(grokTotalsToUsage(topLevel)) === 0) return [];
+    return [
+      {
+        provider: "grok",
+        timestampMs,
+        model: "grok",
+        sessionId,
+        totals: grokTotalsToUsage(topLevel),
+        reportedCostUsd: grokCostTicksToUsd(topLevel.costUsdTicks),
+        // No prompt id means we cannot tell two same-second updates apart.
+        dedupeKey: promptId === null ? null : `${sessionId}:${promptId}:grok`,
+      },
+    ];
+  }
 
-  const timestampMs = parseTimestampMs(record["ts"]);
-  if (timestampMs === null) return null;
+  // Cost allocation:
+  // 1. Emitted models with their own costUsdTicks keep those values.
+  // 2. Remaining aggregate cost (top-level minus those per-model ticks,
+  //    clamped at 0) is pro-rated across emitted models that lack ticks,
+  //    by token share among the unticked models only.
+  // 3. When no model has per-model ticks, remaining equals the full
+  //    aggregate and every emitted model gets a token-share slice.
+  // Zero-token rows are never emitted and never count toward used ticks.
+  const topLevelCostUsd = grokCostTicksToUsd(topLevel.costUsdTicks);
+  let usedTickedCostUsd = 0;
+  let untickedTokenDenominator = 0;
+  for (const entry of modelEntries) {
+    const tokens = totalTokens(grokTotalsToUsage(entry.totals));
+    if (tokens === 0) continue;
+    if (entry.totals.costUsdTicks !== null) {
+      usedTickedCostUsd += grokCostTicksToUsd(entry.totals.costUsdTicks) ?? 0;
+    } else {
+      untickedTokenDenominator += tokens;
+    }
+  }
+  const remainingCostUsd =
+    topLevelCostUsd === null ? null : Math.max(0, topLevelCostUsd - usedTickedCostUsd);
 
-  const promptTokens = int(ctx["prompt_tokens"]);
-  const cachedRaw = int(ctx["cached_prompt_tokens"]);
-  const cachedInputTokens = Math.min(cachedRaw, promptTokens);
-  const uncachedInputTokens = Math.max(0, promptTokens - cachedInputTokens);
-  const outputTokens = int(ctx["completion_tokens"]);
-  // Reasoning is reported alongside completion and is a subset of it (same
-  // pattern as Codex). Never add it on top of output.
-  const reasoningTokens = Math.min(outputTokens, int(ctx["reasoning_tokens"]));
+  const results: UsageRecord[] = [];
+  for (const entry of modelEntries) {
+    const totals = grokTotalsToUsage(entry.totals);
+    if (totalTokens(totals) === 0) continue;
 
-  const totals: UsageTokenTotals = {
-    uncachedInputTokens,
-    cachedInputTokens,
-    cacheCreationTokens: 0,
-    outputTokens,
-    reasoningTokens,
-  };
-  if (totalTokens(totals) === 0) return null;
+    let reportedCostUsd = grokCostTicksToUsd(entry.totals.costUsdTicks);
+    if (reportedCostUsd === null && remainingCostUsd !== null && untickedTokenDenominator > 0) {
+      reportedCostUsd = remainingCostUsd * (totalTokens(totals) / untickedTokenDenominator);
+    }
 
-  const model = pid !== null ? (state.modelByPid.get(pid) ?? "") : "";
-  // Without a model, LiteLLM pricing is a miss and the row still contributes
-  // tokens as unpriced. Prefer counting over dropping.
-  const resolvedModel = model.length > 0 ? model : "grok";
-
-  const sessionId = typeof record["sid"] === "string" ? record["sid"] : "";
-
-  return {
-    provider: "grok",
-    timestampMs,
-    model: resolvedModel,
-    sessionId,
-    totals,
-    reportedCostUsd: null,
-    // One inference event is unique; the unified log is append-only per machine.
-    dedupeKey: null,
-  };
+    results.push({
+      provider: "grok",
+      timestampMs,
+      model: entry.model,
+      sessionId,
+      totals,
+      reportedCostUsd,
+      dedupeKey: promptId === null ? null : `${sessionId}:${promptId}:${entry.model}`,
+    });
+  }
+  return results;
 }
 
 export { EMPTY_TOTALS };

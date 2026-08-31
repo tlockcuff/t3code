@@ -1,59 +1,55 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@effect/vitest";
 
-import { lookupRate, parseRateTable, priceUsage } from "./usagePricing.ts";
+import { lookupRate, normalizeModelName, parseRateTable } from "./usagePricing.ts";
 
-describe("parseRateTable local grok-4.6 fill-in", () => {
-  it("prices grok-4.6 at the official $2 / $6 card when LiteLLM omits it", () => {
-    const table = parseRateTable({});
-    const rate = lookupRate(table, "grok-4.6");
+const rate = (input: number, cacheRead?: number) => ({
+  input_cost_per_token: input,
+  output_cost_per_token: input * 5,
+  ...(cacheRead === undefined ? {} : { cache_read_input_token_cost: cacheRead }),
+});
 
-    expect(rate).not.toBeNull();
-    expect(rate?.inputCostPerToken).toBeCloseTo(2 / 1_000_000, 12);
-    expect(rate?.outputCostPerToken).toBeCloseTo(6 / 1_000_000, 12);
-    expect(rate?.cacheReadCostPerToken).toBeCloseTo(0.5 / 1_000_000, 12);
-    expect(rate?.cacheCreationCostPerToken).toBeCloseTo(2 / 1_000_000, 12);
+describe("usage pricing", () => {
+  it("keeps the existing model-name normalization contract", () => {
+    expect(normalizeModelName(" Anthropic/Claude-Opus-5 ")).toBe("claude-opus-5");
   });
 
-  it("prices the grok-4.6 fast variant at 2× the base card", () => {
-    const table = parseRateTable({});
-    const rate = lookupRate(table, "grok-4.6-fast");
+  it("keeps the canonical Fable rate separate from DeepInfra in either order", () => {
+    const canonical = ["claude-fable-5", rate(1e-5, 1e-6)] as const;
+    const deepInfra = ["deepinfra/anthropic/claude-fable-5", rate(1e-5)] as const;
 
-    expect(rate?.inputCostPerToken).toBeCloseTo(4 / 1_000_000, 12);
-    expect(rate?.outputCostPerToken).toBeCloseTo(12 / 1_000_000, 12);
-    expect(rate?.cacheReadCostPerToken).toBeCloseTo(1 / 1_000_000, 12);
+    for (const entries of [
+      [canonical, deepInfra],
+      [deepInfra, canonical],
+    ]) {
+      const table = parseRateTable(Object.fromEntries(entries));
+
+      expect(lookupRate(table, "claude-fable-5")?.cacheReadCostPerToken).toBe(1e-6);
+      expect(lookupRate(table, "deepinfra/anthropic/claude-fable-5")?.cacheReadCostPerToken).toBe(
+        1e-5,
+      );
+      expect(lookupRate(table, "other/claude-fable-5")).toBeNull();
+    }
   });
 
-  it("does not overwrite a LiteLLM grok-4.6 entry", () => {
+  it("adds a bare alias when every qualified entry has the same rate", () => {
     const table = parseRateTable({
-      "xai/grok-4.6": {
-        input_cost_per_token: 9e-6,
-        output_cost_per_token: 8e-6,
-        cache_read_input_token_cost: 1e-6,
-      },
+      "provider-a/example-model": rate(1),
+      "provider-b/example-model": rate(1),
     });
-    const rate = lookupRate(table, "grok-4.6");
 
-    expect(rate?.inputCostPerToken).toBe(9e-6);
-    expect(rate?.outputCostPerToken).toBe(8e-6);
-    expect(rate?.cacheReadCostPerToken).toBe(1e-6);
+    expect(lookupRate(table, "example-model")).toEqual(
+      lookupRate(table, "provider-a/example-model"),
+    );
   });
 
-  it("estimates a million-token turn at the published rates", () => {
-    const table = parseRateTable({});
-    const priced = priceUsage(
-      table,
-      "grok-4.6",
-      {
-        uncachedInputTokens: 1_000_000,
-        cachedInputTokens: 1_000_000,
-        cacheCreationTokens: 0,
-        outputTokens: 1_000_000,
-        reasoningTokens: 0,
-      },
-      null,
-    );
+  it("leaves an ambiguous bare name unpriced", () => {
+    const table = parseRateTable({
+      "provider-a/example-model": rate(1),
+      "provider-b/example-model": rate(3),
+    });
 
-    expect(priced.costSource).toBe("modelPriced");
-    expect(priced.costUsd).toBeCloseTo(2 + 0.5 + 6, 6);
+    expect(lookupRate(table, "provider-a/example-model")?.inputCostPerToken).toBe(1);
+    expect(lookupRate(table, "provider-b/example-model")?.inputCostPerToken).toBe(3);
+    expect(lookupRate(table, "example-model")).toBeNull();
   });
 });

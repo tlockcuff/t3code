@@ -151,7 +151,7 @@ export const DEFAULT_MODEL_BY_PROVIDER: Partial<Record<ProviderDriverKind, strin
   [CODEX_DRIVER_KIND]: DEFAULT_MODEL,
   [CLAUDE_DRIVER_KIND]: "claude-opus-5",
   [CURSOR_DRIVER_KIND]: "auto",
-  [GROK_DRIVER_KIND]: "grok-4.6",
+  [GROK_DRIVER_KIND]: "grok-build",
   [OPENCODE_DRIVER_KIND]: "openai/gpt-5",
 };
 
@@ -210,14 +210,6 @@ export const MODEL_SLUG_ALIASES_BY_PROVIDER: Partial<
     "sonnet-4.6": "claude-sonnet-4-6",
     "opus-4.5-thinking": "claude-opus-4-5",
     "opus-4.5": "claude-opus-4-5",
-  },
-  [GROK_DRIVER_KIND]: {
-    // Pre-4.6 Grok CLI advertised a single `grok-build` slug; map it to the
-    // current frontier default so stored selections keep working.
-    "grok-build": "grok-4.6",
-    build: "grok-4.6",
-    "4.6": "grok-4.6",
-    "4.5": "grok-4.5",
   },
   [OPENCODE_DRIVER_KIND]: {},
 };

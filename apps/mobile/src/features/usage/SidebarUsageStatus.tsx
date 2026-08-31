@@ -10,7 +10,7 @@ import { Pressable, StyleSheet, View } from "react-native";
 
 import { AppText as Text } from "../../components/AppText";
 import { ProviderIcon } from "../../components/ProviderIcon";
-import { useThemeColor } from "../../lib/useThemeColor";
+import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import {
   UsageWindowRow,
   useProviderUsageEntries,
@@ -83,8 +83,9 @@ export function SidebarUsageStatus(props: {
   const displayMode = props.displayMode ?? "used";
   const entries = useProviderUsageEntries();
   const [open, setOpen] = useState(false);
-  const chevronColor = String(useThemeColor("--color-chevron"));
-  const borderColor = String(useThemeColor("--color-border"));
+  const theme = useUniwindTheme();
+  const chevronColor = String(theme["--color-chevron"]);
+  const borderColor = String(theme["--color-border"]);
 
   if (entries.length === 0) {
     return null;

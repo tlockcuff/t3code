@@ -7,7 +7,7 @@ import { formatPlaybackClock, TTS_SEEK_STEP_MS } from "@t3tools/shared/speech";
 
 import { SymbolView, type AppSymbolName } from "./AppSymbol";
 import { AppText as Text } from "./AppText";
-import { useThemeColor } from "../lib/useThemeColor";
+import { useUniwindTheme } from "../lib/useUniwindTheme";
 import {
   getTtsPlaybackState,
   pauseTts,
@@ -25,9 +25,10 @@ export function TtsPlaybackBar() {
   const playback = useTtsPlayback();
   const [, setTick] = useState(0);
   const live = playback.status === "playing" ? getTtsPlaybackState() : playback;
-  const icon = useThemeColor("--color-icon");
-  const trackColor = String(useThemeColor("--color-secondary-border"));
-  const fillColor = String(useThemeColor("--color-primary"));
+  const theme = useUniwindTheme();
+  const icon = theme["--color-icon"];
+  const trackColor = String(theme["--color-secondary-border"]);
+  const fillColor = String(theme["--color-primary"]);
 
   useEffect(() => {
     if (playback.status !== "playing") {

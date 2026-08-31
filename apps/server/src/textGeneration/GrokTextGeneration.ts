@@ -8,10 +8,7 @@ import type * as EffectAcpErrors from "effect-acp/errors";
 
 import { type GrokSettings, type ModelSelection } from "@t3tools/contracts";
 import { sanitizeBranchFragment, sanitizeFeatureBranchName } from "@t3tools/shared/git";
-import {
-  getModelSelectionBooleanOptionValue,
-  getModelSelectionStringOptionValue,
-} from "@t3tools/shared/model";
+import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import { extractJsonObject } from "@t3tools/shared/schemaJson";
 
 import { TextGenerationError } from "@t3tools/contracts";
@@ -30,11 +27,8 @@ import {
 import {
   applyGrokAcpModelSelection,
   currentGrokModelIdFromSessionSetup,
-  GROK_EFFORT_OPTION_ID,
-  GROK_FAST_MODE_OPTION_ID,
+  currentGrokReasoningEffortFromSessionSetup,
   makeGrokAcpRuntime,
-  normalizeGrokEffort,
-  normalizeGrokFastMode,
   resolveGrokAcpBaseModelId,
 } from "../provider/acp/GrokAcpSupport.ts";
 
@@ -91,18 +85,18 @@ export const makeGrokTextGeneration = Effect.fn("makeGrokTextGeneration")(functi
 
       const promptResult = yield* Effect.gen(function* () {
         const started = yield* runtime.start();
-        const requestedEffort = normalizeGrokEffort(
-          getModelSelectionStringOptionValue(modelSelection, GROK_EFFORT_OPTION_ID),
-        );
-        const requestedFastMode = normalizeGrokFastMode(
-          getModelSelectionBooleanOptionValue(modelSelection, GROK_FAST_MODE_OPTION_ID),
+        const requestedReasoningEffort = getModelSelectionStringOptionValue(
+          modelSelection,
+          "reasoningEffort",
         );
         yield* applyGrokAcpModelSelection({
           runtime,
           currentModelId: currentGrokModelIdFromSessionSetup(started.sessionSetupResult),
+          currentReasoningEffort: currentGrokReasoningEffortFromSessionSetup(
+            started.sessionSetupResult,
+          ),
           requestedModelId: resolvedModel,
-          requestedEffort,
-          requestedFastMode,
+          requestedReasoningEffort,
           mapError: (cause) =>
             new TextGenerationError({
               operation,

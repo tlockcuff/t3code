@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/AppText";
 import { ProviderIcon } from "../../components/ProviderIcon";
-import { useThemeColor } from "../../lib/useThemeColor";
+import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { UsageWindowRow, useProviderUsageEntries } from "../usage/usage-shared";
 import { SettingsSection } from "./components/SettingsSection";
 
@@ -52,7 +52,7 @@ function ProviderUsageCard(props: {
  */
 export function SettingsUsageRouteScreen() {
   const insets = useSafeAreaInsets();
-  const iconColor = useThemeColor("--color-icon");
+  const iconColor = useUniwindTheme()["--color-icon"];
   const entries = useProviderUsageEntries();
 
   return (
