@@ -71,9 +71,11 @@ describe("ElectronProtocol", () => {
             response.headers.get("content-security-policy") ?? "",
             "font-src 'self' t3code-dev: data:",
           );
+          // TTS plays generated audio from blob: URLs; the media-src directive
+          // grants it alongside the app scheme.
           assert.include(
             response.headers.get("content-security-policy") ?? "",
-            "media-src 'self' blob:",
+            "media-src 'self' t3code-dev: blob:",
           );
         }),
       );
@@ -229,9 +231,8 @@ describe("ElectronProtocol", () => {
       "http:",
       "https:",
     ]);
-    assert.deepEqual(directives["media-src"], ["'self'", "t3code:", "blob:"]);
+    assert.deepEqual(directives["media-src"], ["'self'", "t3code:", "blob:", "http:", "https:"]);
     assert.deepEqual(directives["font-src"], ["'self'", "t3code:", "data:"]);
     assert.deepEqual(directives["worker-src"], ["'self'", "blob:"]);
-    assert.deepEqual(directives["media-src"], ["'self'", "blob:"]);
   });
 });
