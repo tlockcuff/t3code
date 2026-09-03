@@ -119,7 +119,7 @@ import { LRUCache } from "../lib/lruCache";
 import { getSyntaxHighlighterPromise } from "../lib/syntaxHighlighting";
 import { RenderErrorBoundary } from "./RenderErrorBoundary";
 import { useTheme } from "../hooks/useTheme";
-import { getClientSettings } from "../hooks/useSettings";
+import { getClientSettings, useClientSettings } from "../hooks/useSettings";
 import {
   chatMarkdownClipboardPayload,
   serializeTableElementToCsv,
@@ -173,6 +173,7 @@ import {
   openUrlInPreview,
   BrowserPreviewUnavailableError,
 } from "../browser/openFileInPreview";
+import { resolveLinkTarget } from "../browser/browserLinkTarget";
 
 interface ChatMarkdownProps {
   text: string;
@@ -936,7 +937,6 @@ interface SuspenseShikiCodeBlockProps {
   code: string;
   themeName: DiffThemeName;
   isStreaming: boolean;
-  streamingFallback: ReactNode;
 }
 
 function SuspenseShikiCodeBlock({
@@ -944,7 +944,6 @@ function SuspenseShikiCodeBlock({
   code,
   themeName,
   isStreaming,
-  streamingFallback,
 }: SuspenseShikiCodeBlockProps) {
   const language = extractFenceLanguage(className);
   const cacheKey = createHighlightCacheKey(code, language, themeName);
@@ -957,16 +956,6 @@ function SuspenseShikiCodeBlock({
         dangerouslySetInnerHTML={{ __html: cachedHighlightedHtml }}
       />
     );
-  }
-
-  // While the message is still streaming, an in-progress fence changes on every
-  // token. Highlighting it synchronously (and suspending on the highlighter
-  // promise) re-runs shiki over the whole block per token, which dominates the
-  // streaming cost. Render the raw code as plain text until streaming settles;
-  // the closed fence is then highlighted once (and cached) via the non-
-  // streaming path above.
-  if (isStreaming) {
-    return <>{streamingFallback}</>;
   }
 
   return (
@@ -1286,7 +1275,6 @@ function ChatMarkdownVideo(props: {
   readonly mediaIdentity?: string | undefined;
   readonly actionsSource?: MediaActionSource | undefined;
   readonly onRetry?: (() => Promise<void>) | undefined;
-  readonly onImageExpand?: ((preview: ExpandedImagePreview) => void) | undefined;
 }) {
   return (
     <MediaVideoPlayer
@@ -1308,27 +1296,6 @@ function ChatMarkdownVideo(props: {
       )}
       onRetry={props.onRetry}
       actionsSource={props.actionsSource}
-      onExpand={
-        props.onImageExpand
-          ? (src) => {
-              props.onImageExpand?.({
-                images: [
-                  {
-                    src,
-                    name: props.alt || "video",
-                    type: "video",
-                    autoPlay: false,
-                    ...(props.originalUrl ? { originalUrl: props.originalUrl } : {}),
-                    ...(props.actionsSource
-                      ? { actionsSource: { ...props.actionsSource, src } }
-                      : {}),
-                  },
-                ],
-                index: 0,
-              });
-            }
-          : undefined
-      }
     />
   );
 }
@@ -1390,7 +1357,6 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
         style={props.style}
         mediaIdentity={JSON.stringify([props.environmentId, props.resource, props.srcFragment])}
         onRetry={refreshAssetUrl}
-        onImageExpand={props.onImageExpand}
         actionsSource={actionsSource}
       />
     );
@@ -2105,14 +2071,6 @@ function ChatMarkdown({
     [environmentId, openInEditor],
   );
   const diffThemeName = resolveDiffThemeName(resolvedTheme);
-  // Stabilize the file-link meta map identity across `text` changes. Streamed
-  // tokens re-scan the full text per token, but most tokens add plain prose and
-  // leave the resolved link set unchanged. Reusing the prior map reference in
-  // that case keeps downstream memos (`fileLinkParentSuffixByPath`,
-  // `markdownComponents`) referentially stable so they don't rebuild per token.
-  const markdownFileLinkMetaRef = useRef<
-    Map<string, NonNullable<ReturnType<typeof resolveMarkdownFileLinkMeta>>>
-  >(new Map());
   const markdownFileLinkMetaByHref = useMemo(() => {
     const metaByHref = new Map<
       string,
@@ -2126,26 +2084,6 @@ function ChatMarkdown({
         metaByHref.set(normalizedHref, meta);
       }
     }
-    const previous = markdownFileLinkMetaRef.current;
-    if (
-      previous.size === metaByHref.size &&
-      [...metaByHref].every(([href, meta]) => {
-        const previousMeta = previous.get(href);
-        return (
-          previousMeta !== undefined &&
-          previousMeta.targetPath === meta.targetPath &&
-          previousMeta.filePath === meta.filePath &&
-          previousMeta.displayPath === meta.displayPath &&
-          previousMeta.workspaceRelativePath === meta.workspaceRelativePath &&
-          previousMeta.basename === meta.basename &&
-          previousMeta.line === meta.line &&
-          previousMeta.column === meta.column
-        );
-      })
-    ) {
-      return previous;
-    }
-    markdownFileLinkMetaRef.current = metaByHref;
     return metaByHref;
   }, [cwd, imageBaseDir, text]);
   const inlineCodeFileLinkMetaByText = useMemo(() => {
@@ -2183,6 +2121,10 @@ function ChatMarkdown({
     event.clipboardData.setData("text/html", payload.html);
   }, []);
   const openChangeRequestLink = useOpenChangeRequestLink(threadRef);
+  // Subscribed rather than read at click time: the anchor has to decide
+  // synchronously whether to intercept its `_blank`, and a subscription is what
+  // makes a persisted "app" apply once settings hydrate after launch.
+  const linkTargetPreference = useClientSettings((settings) => settings.browserLinkTarget);
   const resolveThreadPullRequest = useCallback(
     (href: string): ThreadLinkedPullRequest | null => {
       if (
@@ -2275,12 +2217,6 @@ function ChatMarkdown({
     },
     [createAssetUrl, cwd, openPreview, preparedConnection, threadRef],
   );
-  // Route `text` through a ref so the (large) components object below doesn't
-  // rebuild on every streamed token. The only consumer is `findTaskListMarkerOffset`,
-  // read lazily at render time inside the `li` renderer, so the ref always holds
-  // the current text.
-  const textRef = useRef(text);
-  textRef.current = text;
   const findWorkspaceBasenameMatch = useCallback(
     async (workspaceRelativePath: string) => {
       if (!cwd || environmentId === null || !needsWorkspaceBasenameLookup(workspaceRelativePath)) {
@@ -2450,9 +2386,7 @@ function ChatMarkdown({
       li({ node, children, ...props }) {
         const listItemStart = node?.position?.start.offset;
         const markerOffset =
-          typeof listItemStart === "number"
-            ? findTaskListMarkerOffset(textRef.current, listItemStart)
-            : null;
+          typeof listItemStart === "number" ? findTaskListMarkerOffset(text, listItemStart) : null;
         return (
           <li {...props} data-task-marker-offset={markerOffset ?? undefined}>
             {renderSkillInlineMarkdownChildren(children, skills)}
@@ -2543,9 +2477,35 @@ function ChatMarkdown({
                 }
                 // A link to a change request in a workspace project opens beside the
                 // conversation instead of in a browser: it is the thing being talked about, and
-                // the panel it opens offers the browser as one of its actions. Anything else is
-                // an ordinary link and keeps the `_blank` the shell already handles.
-                if (href) openChangeRequestLink(event, href);
+                // the panel it opens offers the browser as one of its actions.
+                if (!href || openChangeRequestLink(event, href)) return;
+                // Anything else follows the "Open links in" setting. The system browser
+                // keeps the `_blank` the shell already handles; the in-app browser needs
+                // the click intercepted here. A modifier click is the way out of the
+                // in-app default, so it is left to the shell too.
+                if (
+                  event.defaultPrevented ||
+                  resolveLinkTarget({
+                    url: href,
+                    event,
+                    preference: linkTargetPreference,
+                    canOpenInApp: canOpenInPreview,
+                  }) !== "app"
+                ) {
+                  return;
+                }
+                event.preventDefault();
+                event.stopPropagation();
+                // The click was taken from the shell, so an in-app open that fails
+                // hands the link to the system browser instead of dropping it.
+                void openExternalLinkInPreview(href).then((result) => {
+                  if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
+                  reportMarkdownActionFailure(
+                    { operation: "open-link-in-preview", target: href },
+                    result.cause,
+                  );
+                  void readLocalApi()?.shell.openExternal(href);
+                });
               }}
               onContextMenu={(event) => {
                 if (!href || !faviconHost) return;
@@ -2690,7 +2650,6 @@ function ChatMarkdown({
                 copyMarkdown={copyMarkdown}
                 originalUrl={originalUrl}
                 style={authoredSizeStyle}
-                onImageExpand={imageExpand}
                 actionsSource={actionsSource}
               />
             );
@@ -2768,7 +2727,6 @@ function ChatMarkdown({
                   code={codeBlock.code}
                   themeName={diffThemeName}
                   isStreaming={isStreaming}
-                  streamingFallback={<pre {...props}>{children}</pre>}
                 />
               </Suspense>
             </RenderErrorBoundary>
@@ -2784,6 +2742,7 @@ function ChatMarkdown({
     inlineCodeFileLinkMetaByText,
     imageBaseDir,
     isStreaming,
+    linkTargetPreference,
     markdownFileLinkMetaByHref,
     onTaskListChange,
     onUseArtifactTemplate,
@@ -2801,6 +2760,7 @@ function ChatMarkdown({
     revealMarkdownFileInFileManager,
     revealInFileManagerLabel,
     skills,
+    text,
     threadRef,
     updateThreadPullRequestLink,
   ]);

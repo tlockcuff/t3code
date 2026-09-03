@@ -77,13 +77,9 @@ describe("buildGrokModelsFromSessionModelState", () => {
       ["grok-4.6", true],
       ["grok-4.5", false],
     ]);
-    // Fork-only: capabilities append Fast Mode alongside the ACP reasoning option.
-    expect(models[0]?.capabilities?.optionDescriptors).toHaveLength(2);
+    expect(models[0]?.capabilities?.optionDescriptors).toHaveLength(1);
   });
 });
-
-/** Fork-only: Grok 4.6 advertises no Fast Mode flag, so capabilities add it. */
-const FAST_MODE_DESCRIPTOR = { id: "fastMode", label: "Fast Mode", type: "boolean" };
 
 describe("buildGrokModelCapabilities", () => {
   it("preserves ACP-provided reasoning labels and the active default", () => {
@@ -115,7 +111,6 @@ describe("buildGrokModelCapabilities", () => {
           { id: "low", label: "Low Effort" },
         ],
       },
-      FAST_MODE_DESCRIPTOR,
     ]);
   });
 
@@ -141,7 +136,6 @@ describe("buildGrokModelCapabilities", () => {
           { id: "medium", label: "medium" },
         ],
       },
-      FAST_MODE_DESCRIPTOR,
     ]);
   });
 
@@ -172,7 +166,6 @@ describe("buildGrokModelCapabilities", () => {
           { id: "medium", label: "Medium Effort" },
         ],
       },
-      FAST_MODE_DESCRIPTOR,
     ]);
   });
 
@@ -211,7 +204,6 @@ describe("buildGrokModelCapabilities", () => {
           },
         ],
       },
-      FAST_MODE_DESCRIPTOR,
     ]);
   });
 
@@ -225,8 +217,7 @@ describe("buildGrokModelCapabilities", () => {
       },
     });
 
-    // Reasoning menu plus the fork's Fast Mode toggle.
-    expect(capabilities.optionDescriptors).toHaveLength(2);
+    expect(capabilities.optionDescriptors).toHaveLength(1);
   });
 
   it("honors an explicit ACP opt-out even when a menu is present", () => {
@@ -239,7 +230,7 @@ describe("buildGrokModelCapabilities", () => {
       },
     });
 
-    expect(capabilities.optionDescriptors).toEqual([FAST_MODE_DESCRIPTOR]);
+    expect(capabilities.optionDescriptors).toEqual([]);
   });
 
   it("does not synthesize a reasoning menu when ACP omits it", () => {
@@ -249,7 +240,7 @@ describe("buildGrokModelCapabilities", () => {
         name: "Grok 4.6",
         _meta: { supportsReasoningEffort: true, reasoningEffort: "xhigh" },
       }).optionDescriptors,
-    ).toEqual([FAST_MODE_DESCRIPTOR]);
+    ).toEqual([]);
   });
 
   it("keeps non-reasoning Grok models free of reasoning controls", () => {
@@ -400,7 +391,7 @@ it.layer(NodeServices.layer)("checkGrokProviderStatus", (it) => {
       expect(snapshot.models[0]?.isDefault).toBe(true);
       expect(
         snapshot.models[0]?.capabilities?.optionDescriptors?.map((option) => option.id) ?? [],
-      ).toEqual(["reasoningEffort", "fastMode"]);
+      ).toEqual(["reasoningEffort"]);
     }),
   );
 

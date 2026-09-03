@@ -278,8 +278,9 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (it) => {
             instanceId: ProviderInstanceId.make("codex"),
             model: "gpt-5-codex",
           },
-          defaultThreadEnvMode: null,
+          autoPull: false,
           faviconPath: null,
+          projectIcon: null,
           scripts: [
             {
               id: "script-1",
@@ -289,7 +290,7 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (it) => {
               runOnWorktreeCreate: false,
             },
           ],
-          space: null,
+          defaultThreadEnvMode: null,
           createdAt: "2026-02-24T00:00:00.000Z",
           updatedAt: "2026-02-24T00:00:01.000Z",
           deletedAt: null,
@@ -406,8 +407,9 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (it) => {
             instanceId: ProviderInstanceId.make("codex"),
             model: "gpt-5-codex",
           },
-          defaultThreadEnvMode: null,
+          autoPull: false,
           faviconPath: null,
+          projectIcon: null,
           scripts: [
             {
               id: "script-1",
@@ -417,7 +419,7 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (it) => {
               runOnWorktreeCreate: false,
             },
           ],
-          space: null,
+          defaultThreadEnvMode: null,
           createdAt: "2026-02-24T00:00:00.000Z",
           updatedAt: "2026-02-24T00:00:01.000Z",
         },
@@ -477,7 +479,6 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (it) => {
           hasPendingApprovals: true,
           hasPendingUserInput: false,
           hasActionableProposedPlan: false,
-          hasRunningSubagents: false,
           backgroundLiveness: null,
           planProgress: null,
         },
@@ -679,165 +680,6 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (it) => {
         [ThreadId.make("thread-archived")],
       );
       assert.equal(archivedShellSnapshot.threads[0]?.archivedAt, "2026-04-06T00:00:06.000Z");
-    }),
-  );
-
-  it.effect("lists latest context-window usage per thread and project", () =>
-    Effect.gen(function* () {
-      const snapshotQuery = yield* ProjectionSnapshotQuery;
-      const sql = yield* SqlClient.SqlClient;
-
-      yield* sql`DELETE FROM projection_projects`;
-      yield* sql`DELETE FROM projection_threads`;
-      yield* sql`DELETE FROM projection_thread_activities`;
-
-      yield* sql`
-        INSERT INTO projection_projects (
-          project_id,
-          title,
-          workspace_root,
-          default_model_selection_json,
-          scripts_json,
-          created_at,
-          updated_at,
-          deleted_at
-        )
-        VALUES (
-          'project-usage',
-          'Usage Project',
-          '/tmp/usage-project',
-          '{"provider":"codex","model":"gpt-5-codex"}',
-          '[]',
-          '2026-07-10T00:00:00.000Z',
-          '2026-07-10T00:00:01.000Z',
-          NULL
-        )
-      `;
-
-      yield* sql`
-        INSERT INTO projection_threads (
-          thread_id,
-          project_id,
-          title,
-          model_selection_json,
-          runtime_mode,
-          interaction_mode,
-          branch,
-          worktree_path,
-          latest_turn_id,
-          latest_user_message_at,
-          pending_approval_count,
-          pending_user_input_count,
-          has_actionable_proposed_plan,
-          created_at,
-          updated_at,
-          archived_at,
-          deleted_at
-        )
-        VALUES
-          (
-            'thread-usage-active',
-            'project-usage',
-            'Active Usage Thread',
-            '{"provider":"codex","model":"gpt-5-codex"}',
-            'full-access',
-            'default',
-            NULL,
-            NULL,
-            NULL,
-            NULL,
-            0,
-            0,
-            0,
-            '2026-07-10T00:00:02.000Z',
-            '2026-07-10T00:00:03.000Z',
-            NULL,
-            NULL
-          ),
-          (
-            'thread-usage-archived',
-            'project-usage',
-            'Archived Usage Thread',
-            '{"provider":"codex","model":"gpt-5-codex"}',
-            'full-access',
-            'default',
-            NULL,
-            NULL,
-            NULL,
-            NULL,
-            0,
-            0,
-            0,
-            '2026-07-10T00:00:04.000Z',
-            '2026-07-10T00:00:05.000Z',
-            '2026-07-10T00:00:06.000Z',
-            NULL
-          )
-      `;
-
-      yield* sql`
-        INSERT INTO projection_thread_activities (
-          activity_id,
-          thread_id,
-          turn_id,
-          tone,
-          kind,
-          summary,
-          payload_json,
-          created_at,
-          sequence
-        )
-        VALUES
-          (
-            'activity-old',
-            'thread-usage-active',
-            NULL,
-            'info',
-            'context-window.updated',
-            'Context window updated',
-            '{"usedTokens":1000,"maxTokens":100000}',
-            '2026-07-10T00:01:00.000Z',
-            1
-          ),
-          (
-            'activity-new',
-            'thread-usage-active',
-            NULL,
-            'info',
-            'context-window.updated',
-            'Context window updated',
-            '{"usedTokens":42000,"maxTokens":100000,"totalProcessedTokens":90000}',
-            '2026-07-10T00:02:00.000Z',
-            2
-          ),
-          (
-            'activity-archived',
-            'thread-usage-archived',
-            NULL,
-            'info',
-            'context-window.updated',
-            'Context window updated',
-            '{"usedTokens":8000,"maxTokens":200000}',
-            '2026-07-10T00:03:00.000Z',
-            1
-          )
-      `;
-
-      const activeOnly = yield* snapshotQuery.listContextUsage();
-      assert.deepEqual(
-        activeOnly.threads.map((thread) => thread.threadId),
-        [ThreadId.make("thread-usage-active")],
-      );
-      assert.equal(activeOnly.threads[0]?.usedTokens, 42_000);
-      assert.equal(activeOnly.threads[0]?.maxTokens, 100_000);
-      assert.equal(activeOnly.threads[0]?.totalProcessedTokens, 90_000);
-      assert.equal(activeOnly.threads[0]?.projectTitle, "Usage Project");
-
-      const withArchived = yield* snapshotQuery.listContextUsage({ includeArchived: true });
-      assert.deepEqual(
-        withArchived.threads.map((thread) => thread.threadId),
-        [ThreadId.make("thread-usage-archived"), ThreadId.make("thread-usage-active")],
-      );
     }),
   );
 
@@ -1867,30 +1709,6 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (it) => {
     }),
   );
 
-  it.effect(
-    "mints a stable, concrete per-database epoch shared across snapshot and sequence reads",
-    () =>
-      Effect.gen(function* () {
-        const snapshotQuery = yield* ProjectionSnapshotQuery;
-
-        // Migration 037 mints a concrete epoch (never the wildcard) so the
-        // resume protocol can detect a DB reset/restore.
-        const shellSnapshot = yield* snapshotQuery.getShellSnapshot();
-        assert.notEqual(shellSnapshot.epoch, "*");
-        assert.equal(typeof shellSnapshot.epoch, "string");
-        assert.isTrue(shellSnapshot.epoch.length > 0);
-
-        // The cheap sequence read exposes the same epoch, so the server can
-        // compare a client's resume epoch without loading a full snapshot.
-        const { epoch: sequenceEpoch } = yield* snapshotQuery.getSnapshotSequence();
-        assert.equal(sequenceEpoch, shellSnapshot.epoch);
-
-        // The epoch is stable across reads for the same database.
-        const secondShellSnapshot = yield* snapshotQuery.getShellSnapshot();
-        assert.equal(secondShellSnapshot.epoch, shellSnapshot.epoch);
-      }),
-  );
-
   it.effect("searches active user messages and canonical assistant outputs", () =>
     Effect.gen(function* () {
       const snapshotQuery = yield* ProjectionSnapshotQuery;
@@ -2812,7 +2630,6 @@ projectionSnapshotLayer("ProjectionSnapshotQuery windowed thread detail", (it) =
         const projectedFullSnapshot = projectThreadDetailSnapshot(fullSnapshot.value);
         const projectedRawBaseline = projectThreadDetailSnapshot({
           snapshotSequence: fullSnapshot.value.snapshotSequence,
-          epoch: fullSnapshot.value.epoch,
           thread: detailWithPinnedRequests.value,
         });
         assert.deepStrictEqual(projectedFullSnapshot, projectedRawBaseline);

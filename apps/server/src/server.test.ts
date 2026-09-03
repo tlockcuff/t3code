@@ -29,8 +29,11 @@ import {
   ORCHESTRATION_WS_METHODS,
   type PreviewEvent,
   ProjectId,
+  type ProviderAuthState,
   ProviderDriverKind,
   ProviderInstanceId,
+  type ProviderInstallState,
+  ProviderSetupError,
   ResolvedKeybindingRule,
   ThreadId,
   TurnId,
@@ -53,10 +56,9 @@ import * as Deferred from "effect/Deferred";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import * as ManagedRuntime from "effect/ManagedRuntime";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
@@ -112,8 +114,14 @@ import { ThreadDeletionReactor } from "./orchestration/Services/ThreadDeletionRe
 import { SqlitePersistenceMemory } from "./persistence/Layers/Sqlite.ts";
 import { PersistenceSqlError } from "./persistence/Errors.ts";
 import * as ProviderRegistry from "./provider/Services/ProviderRegistry.ts";
-import * as ProviderSessionDirectory from "./provider/Services/ProviderSessionDirectory.ts";
 import * as ProviderService from "./provider/Services/ProviderService.ts";
+import { ProviderAuthService } from "./provider/Services/ProviderAuthService.ts";
+import { ProviderInstanceRegistry } from "./provider/Services/ProviderInstanceRegistry.ts";
+import {
+  AntigravityInstallation,
+  AntigravityInstallationError,
+} from "./provider/AntigravityInstallation.ts";
+import type { ProviderInstance } from "./provider/ProviderDriver.ts";
 import { ProviderAdapterRequestError } from "./provider/Errors.ts";
 import { makeManualOnlyProviderMaintenanceCapabilities } from "./provider/providerMaintenance.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
@@ -124,6 +132,7 @@ import * as TerminalManager from "./terminal/Manager.ts";
 import * as PreviewManager from "./preview/Manager.ts";
 import * as PortScanner from "./preview/PortScanner.ts";
 import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts";
+import * as NativeAppIconResolver from "./assets/NativeAppIconResolver.ts";
 import * as ProjectFaviconResolver from "./project/ProjectFaviconResolver.ts";
 import * as T3ProjectFileLoader from "./project/T3ProjectFileLoader.ts";
 import * as ProjectSetupScriptRunner from "./project/ProjectSetupScriptRunner.ts";
@@ -148,8 +157,6 @@ import * as CloudCliTokenManager from "./cloud/CliTokenManager.ts";
 import * as ProcessDiagnostics from "./diagnostics/ProcessDiagnostics.ts";
 import * as ProcessResourceMonitor from "./diagnostics/ProcessResourceMonitor.ts";
 import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
-import * as UpstreamSyncMonitor from "./install/UpstreamSyncMonitor.ts";
-import { createUnavailableUpstreamSyncState } from "./install/upstreamSyncLogic.ts";
 import * as DesktopTelemetryReceiver from "./resourceTelemetry/DesktopTelemetryReceiver.ts";
 import * as NativeTelemetryClient from "./resourceTelemetry/NativeTelemetryClient.ts";
 import * as ResourceAttribution from "./resourceTelemetry/ResourceAttribution.ts";
@@ -194,6 +201,47 @@ const defaultModelSelection = {
   instanceId: ProviderInstanceId.make("codex"),
   model: "gpt-5-codex",
 } as const;
+
+const providerSetupInstanceId = ProviderInstanceId.make("antigravity-custom-profile");
+const providerSetupDriver = ProviderDriverKind.make("antigravity");
+const providerSetupInstallState: ProviderInstallState = {
+  driver: providerSetupDriver,
+  operationId: "install-operation",
+  phase: "downloading",
+  downloadedBytes: 128,
+  totalBytes: 256,
+  version: "test-release",
+  installedVersion: null,
+  canRemove: false,
+  message: null,
+};
+const providerSetupAuthState: ProviderAuthState = {
+  instanceId: providerSetupInstanceId,
+  phase: "idle",
+  flowId: null,
+  authorizationUrl: null,
+  expiresAt: null,
+  message: null,
+};
+const providerSetupInstance: ProviderInstance = {
+  instanceId: providerSetupInstanceId,
+  driverKind: providerSetupDriver,
+  enabled: false,
+  displayName: "Google account",
+  continuationIdentity: {
+    driverKind: providerSetupDriver,
+    continuationKey: providerSetupInstanceId,
+  },
+  get adapter(): never {
+    throw new Error("Provider setup must not start a chat session.");
+  },
+  get snapshot(): never {
+    throw new Error("Installation routing must not probe the provider.");
+  },
+  get textGeneration(): never {
+    throw new Error("Provider setup must not generate text.");
+  },
+};
 
 const makeLiveToolActivityEvent = (
   sequence: number,
@@ -248,7 +296,6 @@ const makeDefaultOrchestrationReadModel = () => {
   const now = "2026-01-01T00:00:00.000Z";
   return {
     snapshotSequence: 0,
-    epoch: "test-epoch",
     updatedAt: now,
     projects: [
       {
@@ -257,7 +304,6 @@ const makeDefaultOrchestrationReadModel = () => {
         workspaceRoot: "/tmp/default-project",
         defaultModelSelection,
         scripts: [],
-        space: null,
         createdAt: now,
         updatedAt: now,
         deletedAt: null,
@@ -314,40 +360,7 @@ const makeDefaultOrchestrationThreadShell = (
     hasPendingApprovals: false,
     hasPendingUserInput: false,
     hasActionableProposedPlan: false,
-    hasRunningSubagents: false,
     ...overrides,
-  };
-};
-
-const makeThreadMessageSentEvent = (input: {
-  sequence: number;
-  streaming: boolean;
-  threadId?: ThreadId;
-  text?: string;
-}): Extract<OrchestrationEvent, { type: "thread.message-sent" }> => {
-  const now = "2026-01-01T00:00:00.000Z";
-  const threadId = input.threadId ?? defaultThreadId;
-  return {
-    sequence: input.sequence,
-    eventId: EventId.make(`evt-${input.sequence}`),
-    aggregateKind: "thread",
-    aggregateId: threadId,
-    occurredAt: now,
-    commandId: null,
-    causationEventId: null,
-    correlationId: null,
-    metadata: {},
-    type: "thread.message-sent",
-    payload: {
-      threadId,
-      messageId: MessageId.make(`message-${input.sequence}`),
-      role: "assistant",
-      text: input.text ?? "hello",
-      turnId: null,
-      streaming: input.streaming,
-      createdAt: now,
-      updatedAt: now,
-    },
   };
 };
 
@@ -359,10 +372,7 @@ const browserOtlpTracingLayer = Layer.mergeAll(
 
 const makeAuthTestLayer = () =>
   EnvironmentAuth.layer.pipe(
-    // provideMerge (not provide) re-exports SqlClient so the rest of the app
-    // graph — including settlement command handlers that read/write the
-    // projection directly — shares this single in-memory database.
-    Layer.provideMerge(SqlitePersistenceMemory),
+    Layer.provide(SqlitePersistenceMemory),
     Layer.provide(ServerSecretStore.layer),
     Layer.provide(
       Layer.mock(ServerEnvironment.ServerEnvironmentIdentity)({
@@ -439,7 +449,9 @@ const makeBrowserOtlpPayload = (spanName: string) =>
       ({ close }) => Effect.promise(close),
     );
 
-    const runtime = ManagedRuntime.make(
+    // The exporter's batch fiber is forked while the layer builds and ticks on
+    // a wall-clock interval, so the whole tracer runs on the live clock.
+    yield* Layer.build(
       OtlpTracer.layer({
         url: collector.url,
         exportInterval: "10 millis",
@@ -452,13 +464,12 @@ const makeBrowserOtlpPayload = (spanName: string) =>
           },
         },
       }).pipe(Layer.provide(browserOtlpTracingLayer)),
+    ).pipe(
+      Effect.flatMap((tracing) =>
+        Effect.void.pipe(Effect.withSpan(spanName), Effect.provideContext(tracing)),
+      ),
+      TestClock.withLive,
     );
-
-    try {
-      yield* Effect.promise(() => runtime.runPromise(Effect.void.pipe(Effect.withSpan(spanName))));
-    } finally {
-      yield* Effect.promise(() => runtime.dispose());
-    }
 
     const request = yield* Effect.raceFirst(
       Effect.promise(() => collector.firstRequest).pipe(Effect.orDie),
@@ -476,10 +487,10 @@ const buildAppUnderTest = (options?: {
     keybindings?: Partial<Keybindings.Keybindings["Service"]>;
     environmentTheme?: Partial<EnvironmentTheme.EnvironmentThemeService["Service"]>;
     providerRegistry?: Partial<ProviderRegistry.ProviderRegistry["Service"]>;
-    providerSessionDirectory?: Partial<
-      ProviderSessionDirectory.ProviderSessionDirectory["Service"]
-    >;
     providerService?: Partial<ProviderService.ProviderService["Service"]>;
+    providerAuth?: Partial<ProviderAuthService["Service"]>;
+    providerInstanceRegistry?: Partial<ProviderInstanceRegistry["Service"]>;
+    antigravityInstallation?: Partial<AntigravityInstallation["Service"]>;
     serverSettings?: Partial<ServerSettings.ServerSettingsService["Service"]>;
     externalLauncher?: Partial<ExternalLauncher.ExternalLauncher["Service"]>;
     vcsDriver?: Partial<VcsDriver.VcsDriver["Service"]>;
@@ -670,6 +681,7 @@ const buildAppUnderTest = (options?: {
         Layer.provide(WorkspacePaths.layer),
         Layer.provide(T3ProjectFileLoader.layer),
       ),
+      NativeAppIconResolver.layer,
     );
     const gitWorkflowLayer = GitWorkflowService.layer.pipe(
       Layer.provideMerge(vcsDriverRegistryLayer),
@@ -744,16 +756,21 @@ const buildAppUnderTest = (options?: {
             streamChanges: Stream.empty,
             ...options?.layers?.providerRegistry,
           }),
-          Layer.mock(ProviderSessionDirectory.ProviderSessionDirectory)({
-            upsert: () => Effect.void,
-            getBinding: () => Effect.succeed(Option.none()),
-            listThreadIds: () => Effect.succeed([]),
-            listBindings: () => Effect.succeed([]),
-            ...options?.layers?.providerSessionDirectory,
-          }),
           Layer.mock(ProviderService.ProviderService)({
             uploadFeedback: () => Effect.die("Provider feedback is not stubbed in this test"),
             ...options?.layers?.providerService,
+          }),
+          Layer.mock(ProviderAuthService)({
+            ...options?.layers?.providerAuth,
+          }),
+          Layer.mock(ProviderInstanceRegistry)({
+            getInstance: () => Effect.succeed(undefined),
+            listInstances: Effect.succeed([]),
+            ...options?.layers?.providerInstanceRegistry,
+          }),
+          Layer.mock(AntigravityInstallation)({
+            managedDirectory: "unused-test-antigravity-runtime",
+            ...options?.layers?.antigravityInstallation,
           }),
         ),
       ),
@@ -800,35 +817,20 @@ const buildAppUnderTest = (options?: {
         }),
       ),
       Layer.provide(
-        Layer.mergeAll(
-          Layer.mock(ProcessResourceMonitor.ProcessResourceMonitor)({
-            readHistory: (input) =>
-              Effect.succeed({
-                readAt: TEST_EPOCH,
-                windowMs: input.windowMs,
-                bucketMs: input.bucketMs,
-                sampleIntervalMs: 5_000,
-                retainedSampleCount: 0,
-                totalCpuSecondsApprox: 0,
-                buckets: [],
-                topProcesses: [],
-                error: Option.none(),
-              }),
-          }),
-          Layer.mock(UpstreamSyncMonitor.UpstreamSyncMonitor)({
-            getState: Effect.succeed(
-              createUnavailableUpstreamSyncState({
-                checkedAt: DateTime.formatIso(TEST_EPOCH),
-              }),
-            ),
-            refresh: Effect.succeed(
-              createUnavailableUpstreamSyncState({
-                checkedAt: DateTime.formatIso(TEST_EPOCH),
-              }),
-            ),
-            streamChanges: Stream.empty,
-          }),
-        ),
+        Layer.mock(ProcessResourceMonitor.ProcessResourceMonitor)({
+          readHistory: (input) =>
+            Effect.succeed({
+              readAt: TEST_EPOCH,
+              windowMs: input.windowMs,
+              bucketMs: input.bucketMs,
+              sampleIntervalMs: 5_000,
+              retainedSampleCount: 0,
+              totalCpuSecondsApprox: 0,
+              buckets: [],
+              topProcesses: [],
+              error: Option.none(),
+            }),
+        }),
       ),
       Layer.provide(
         Layer.mock(TraceDiagnostics.TraceDiagnostics)({
@@ -925,7 +927,6 @@ const buildAppUnderTest = (options?: {
           getShellSnapshot: () =>
             Effect.succeed({
               snapshotSequence: 0,
-              epoch: "test-epoch",
               projects: [],
               threads: [],
               updatedAt: "1970-01-01T00:00:00.000Z",
@@ -933,24 +934,9 @@ const buildAppUnderTest = (options?: {
           getArchivedShellSnapshot: () =>
             Effect.succeed({
               snapshotSequence: 0,
-              epoch: "test-epoch",
               projects: [],
               threads: [],
               updatedAt: "1970-01-01T00:00:00.000Z",
-            }),
-          listContextUsage: () => Effect.succeed({ threads: [] }),
-          listTokenUsageLedger: () =>
-            Effect.succeed({
-              rows: [],
-              totals: {
-                inputTokens: 0,
-                cachedInputTokens: 0,
-                outputTokens: 0,
-                reasoningOutputTokens: 0,
-                totalTokens: 0,
-                estimatedCostUsd: 0,
-              },
-              pricingVersion: "test",
             }),
           searchThreads: () => Effect.succeed({ matches: [] }),
           getSnapshotSequence: () => Effect.succeed({ snapshotSequence: 0 }),
@@ -1670,7 +1656,7 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
             getThreadDetailSnapshot: (requestedThreadId) =>
               Effect.succeed(
                 requestedThreadId === threadId
-                  ? Option.some({ snapshotSequence: 1, epoch: "test-epoch", thread })
+                  ? Option.some({ snapshotSequence: 1, thread })
                   : Option.none(),
               ),
           },
@@ -5061,6 +5047,307 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
     }).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
 
+  it.effect("provider setup lets read-only clients observe installation but not change setup", () =>
+    Effect.gen(function* () {
+      let installStarts = 0;
+      let authCalls = 0;
+      yield* buildAppUnderTest({
+        layers: {
+          providerInstanceRegistry: {
+            getInstance: (instanceId) =>
+              Effect.succeed(
+                instanceId === providerSetupInstanceId ? providerSetupInstance : undefined,
+              ),
+          },
+          antigravityInstallation: {
+            start: Effect.sync(() => {
+              installStarts += 1;
+              return providerSetupInstallState;
+            }),
+            changes: Stream.succeed(providerSetupInstallState),
+          },
+          providerAuth: {
+            start: () =>
+              Effect.sync(() => {
+                authCalls += 1;
+                return providerSetupAuthState;
+              }),
+            subscribe: () =>
+              Stream.fromEffect(
+                Effect.sync(() => {
+                  authCalls += 1;
+                  return providerSetupAuthState;
+                }),
+              ),
+          },
+        },
+      });
+      const token = yield* exchangeAccessToken(defaultDesktopBootstrapToken, {
+        scope: "orchestration:read",
+      });
+      assert.equal(token.response.status, 200);
+      const ticketResponse = yield* HttpClient.post("/api/auth/websocket-ticket", {
+        headers: { authorization: `Bearer ${token.body.access_token ?? ""}` },
+      });
+      const { ticket } = yield* responseJsonEffect<{ readonly ticket: string }>(ticketResponse);
+      const wsUrl = `${yield* getWsServerUrl("/ws", { authenticated: false })}?wsTicket=${encodeURIComponent(ticket)}`;
+      yield* Effect.scoped(
+        withWsRpcClient(wsUrl, (client) =>
+          Effect.gen(function* () {
+            const observed = yield* client[WS_METHODS.providerInstallSubscribe]({
+              instanceId: providerSetupInstanceId,
+            }).pipe(Stream.runHead, Effect.map(Option.getOrThrow));
+            assert.deepEqual(observed, providerSetupInstallState);
+            const errors = [
+              yield* client[WS_METHODS.providerInstallStart]({
+                instanceId: providerSetupInstanceId,
+              }).pipe(Effect.flip),
+              yield* client[WS_METHODS.providerAuthStart]({
+                instanceId: providerSetupInstanceId,
+              }).pipe(Effect.flip),
+              yield* client[WS_METHODS.providerAuthSubscribe]({
+                instanceId: providerSetupInstanceId,
+              }).pipe(Stream.runHead, Effect.flip),
+            ];
+            for (const error of errors) {
+              assert.equal(error._tag, "EnvironmentAuthorizationError");
+              if (error._tag === "EnvironmentAuthorizationError") {
+                assert.equal(error.requiredScope, "orchestration:operate");
+              }
+            }
+          }),
+        ),
+      );
+      assert.equal(installStarts, 0);
+      assert.equal(authCalls, 0);
+    }).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("provider setup binds private sign-in to the authenticated websocket session", () =>
+    Effect.gen(function* () {
+      const flowId = "private-sign-in-flow";
+      const callbackUrl = "http://127.0.0.1:51234/?state=test-state&code=test-code";
+      const waiting: ProviderAuthState = {
+        ...providerSetupAuthState,
+        phase: "waiting",
+        flowId,
+        authorizationUrl: "https://accounts.google.com/o/oauth2/v2/auth?state=test-state",
+        expiresAt: "2026-09-02T00:05:00.000Z",
+      };
+      const calls: Array<{
+        readonly operation: string;
+        readonly instanceId: ProviderInstanceId;
+        readonly ownerSessionId: string;
+      }> = [];
+      const forwardedCallbacks: string[] = [];
+      const logoutInstances: ProviderInstanceId[] = [];
+      let flowOwner = "";
+      yield* buildAppUnderTest({
+        layers: {
+          providerAuth: {
+            start: (input, ownerSessionId) =>
+              Effect.sync(() => {
+                flowOwner = ownerSessionId;
+                calls.push({ operation: "start", instanceId: input.instanceId, ownerSessionId });
+                return waiting;
+              }),
+            subscribe: (input, ownerSessionId) =>
+              Stream.fromEffect(
+                Effect.sync(() => {
+                  calls.push({
+                    operation: "subscribe",
+                    instanceId: input.instanceId,
+                    ownerSessionId,
+                  });
+                  return ownerSessionId === flowOwner
+                    ? waiting
+                    : { ...waiting, flowId: null, authorizationUrl: null, expiresAt: null };
+                }),
+              ),
+            complete: (input, ownerSessionId) =>
+              Effect.gen(function* () {
+                calls.push({ operation: "complete", instanceId: input.instanceId, ownerSessionId });
+                if (ownerSessionId !== flowOwner) {
+                  return yield* new ProviderSetupError({
+                    instanceId: input.instanceId,
+                    operation: "complete",
+                    detail: "This sign-in belongs to another client.",
+                  });
+                }
+                assert.equal(input.flowId, flowId);
+                forwardedCallbacks.push(input.callbackUrl);
+                return { ...waiting, phase: "verifying" as const, authorizationUrl: null };
+              }),
+            cancel: (input, ownerSessionId) =>
+              Effect.sync(() => {
+                assert.equal(input.flowId, flowId);
+                calls.push({ operation: "cancel", instanceId: input.instanceId, ownerSessionId });
+                return { ...providerSetupAuthState, phase: "cancelled" as const, flowId };
+              }),
+            logout: (input) =>
+              Effect.sync(() => {
+                logoutInstances.push(input.instanceId);
+                return providerSetupAuthState;
+              }),
+          },
+        },
+      });
+      const firstCookie = yield* getAuthenticatedSessionCookieHeader();
+      const secondCookie = yield* getAuthenticatedSessionCookieHeader();
+      const firstClients = yield* HttpClient.get("/api/auth/clients", {
+        headers: { cookie: firstCookie },
+      }).pipe(
+        Effect.flatMap(
+          responseJsonEffect<
+            ReadonlyArray<{ readonly sessionId: string; readonly current: boolean }>
+          >,
+        ),
+      );
+      const secondClients = yield* HttpClient.get("/api/auth/clients", {
+        headers: { cookie: secondCookie },
+      }).pipe(
+        Effect.flatMap(
+          responseJsonEffect<
+            ReadonlyArray<{ readonly sessionId: string; readonly current: boolean }>
+          >,
+        ),
+      );
+      const firstOwner = firstClients.find((session) => session.current)?.sessionId;
+      const secondOwner = secondClients.find((session) => session.current)?.sessionId;
+      assert.isString(firstOwner);
+      assert.isString(secondOwner);
+      assert.notEqual(firstOwner, secondOwner);
+      const baseWsUrl = yield* getWsServerUrl("/ws", { authenticated: false });
+      const target = {
+        instanceId: providerSetupInstanceId,
+        ownerSessionId: "client-supplied-owner",
+      };
+      yield* Effect.scoped(
+        withWsRpcClient(appendSessionCookieToWsUrl(baseWsUrl, firstCookie), (client) =>
+          Effect.gen(function* () {
+            const started = yield* client[WS_METHODS.providerAuthStart](target);
+            assert.equal(started.flowId, flowId);
+            const ownState = yield* client[WS_METHODS.providerAuthSubscribe](target).pipe(
+              Stream.runHead,
+              Effect.map(Option.getOrThrow),
+            );
+            assert.equal(ownState.authorizationUrl, waiting.authorizationUrl);
+            yield* Effect.scoped(
+              withWsRpcClient(appendSessionCookieToWsUrl(baseWsUrl, secondCookie), (otherClient) =>
+                Effect.gen(function* () {
+                  const otherState = yield* otherClient[WS_METHODS.providerAuthSubscribe](
+                    target,
+                  ).pipe(Stream.runHead, Effect.map(Option.getOrThrow));
+                  assert.isNull(otherState.authorizationUrl);
+                  assert.isNull(otherState.flowId);
+                  const forged = { ...target, ownerSessionId: firstOwner, flowId, callbackUrl };
+                  const denied = yield* otherClient[WS_METHODS.providerAuthComplete](forged).pipe(
+                    Effect.flip,
+                  );
+                  assert.equal(denied._tag, "ProviderSetupError");
+                  assert.deepEqual(forwardedCallbacks, []);
+                }),
+              ),
+            );
+            const completed = yield* client[WS_METHODS.providerAuthComplete]({
+              ...target,
+              flowId,
+              callbackUrl,
+            });
+            assert.equal(completed.phase, "verifying");
+            const cancelled = yield* client[WS_METHODS.providerAuthCancel]({ ...target, flowId });
+            assert.equal(cancelled.phase, "cancelled");
+            const signedOut = yield* client[WS_METHODS.providerAuthLogout](target);
+            assert.equal(signedOut.phase, "idle");
+          }),
+        ),
+      );
+      assert.deepEqual(forwardedCallbacks, [callbackUrl]);
+      assert.deepEqual(logoutInstances, [providerSetupInstanceId]);
+      assert.isTrue(calls.every((call) => call.instanceId === providerSetupInstanceId));
+      assert.deepEqual(
+        calls.map((call) => call.ownerSessionId),
+        [firstOwner, firstOwner, secondOwner, secondOwner, firstOwner, firstOwner],
+      );
+    }).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect(
+    "provider setup routes installation operations and returns only safe typed errors",
+    () =>
+      Effect.gen(function* () {
+        const calls: string[] = [];
+        let state = providerSetupInstallState;
+        yield* buildAppUnderTest({
+          layers: {
+            providerInstanceRegistry: {
+              getInstance: (instanceId) =>
+                Effect.succeed(
+                  instanceId === providerSetupInstanceId ? providerSetupInstance : undefined,
+                ),
+            },
+            antigravityInstallation: {
+              start: Effect.sync(() => {
+                calls.push("start");
+                return state;
+              }),
+              cancel: (operationId) =>
+                Effect.gen(function* () {
+                  calls.push(`cancel:${operationId}`);
+                  if (operationId !== state.operationId) {
+                    return yield* new AntigravityInstallationError({
+                      operation: "cancel",
+                      detail: "This installation is no longer running.",
+                      cause: new Error("Private download diagnostics."),
+                    });
+                  }
+                  state = { ...state, phase: "cancelled" };
+                  return state;
+                }),
+              changes: Stream.fromEffect(Effect.sync(() => state)),
+            },
+          },
+        });
+        const wsUrl = yield* getWsServerUrl("/ws");
+        yield* Effect.scoped(
+          withWsRpcClient(wsUrl, (client) =>
+            Effect.gen(function* () {
+              const unknownInstance = yield* client[WS_METHODS.providerInstallStart]({
+                instanceId: ProviderInstanceId.make("unknown-instance"),
+              }).pipe(Effect.flip);
+              assert.equal(unknownInstance._tag, "ProviderSetupError");
+              assert.deepEqual(calls, []);
+              const started = yield* client[WS_METHODS.providerInstallStart]({
+                instanceId: providerSetupInstanceId,
+              });
+              assert.deepEqual(started, providerSetupInstallState);
+              const stale = yield* client[WS_METHODS.providerInstallCancel]({
+                instanceId: providerSetupInstanceId,
+                operationId: "old-operation",
+              }).pipe(Effect.flip);
+              assert.equal(stale._tag, "ProviderSetupError");
+              if (stale._tag === "ProviderSetupError") {
+                assert.equal(stale.instanceId, providerSetupInstanceId);
+                assert.equal(stale.operation, "cancel");
+                assert.equal(stale.detail, "This installation is no longer running.");
+                assert.notProperty(stale, "cause");
+              }
+              const cancelled = yield* client[WS_METHODS.providerInstallCancel]({
+                instanceId: providerSetupInstanceId,
+                operationId: "install-operation",
+              });
+              assert.equal(cancelled.phase, "cancelled");
+              const observed = yield* client[WS_METHODS.providerInstallSubscribe]({
+                instanceId: providerSetupInstanceId,
+              }).pipe(Stream.runHead, Effect.map(Option.getOrThrow));
+              assert.deepEqual(observed, cancelled);
+            }),
+          ),
+        );
+        assert.deepEqual(calls, ["start", "cancel:old-operation", "cancel:install-operation"]);
+      }).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
   it.effect("routes websocket rpc subscribeServerConfig streams snapshot then update", () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
@@ -6716,7 +7003,6 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
       const now = "2026-01-01T00:00:00.000Z";
       const snapshot = {
         snapshotSequence: 1,
-        epoch: "test-epoch",
         updatedAt: now,
         projects: [
           {
@@ -6725,7 +7011,6 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
             workspaceRoot: "/tmp/project-a",
             defaultModelSelection,
             scripts: [],
-            space: null,
             createdAt: now,
             updatedAt: now,
             deletedAt: null,
@@ -6831,15 +7116,6 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
       );
       assert.equal(fullDiffResult.diff, "full-diff");
 
-      const replayResult = yield* Effect.scoped(
-        withWsRpcClient(wsUrl, (client) =>
-          client[ORCHESTRATION_WS_METHODS.replayEvents]({
-            fromSequenceExclusive: 0,
-          }),
-        ),
-      );
-      assert.deepEqual(replayResult, []);
-
       const searchResult = yield* Effect.scoped(
         withWsRpcClient(wsUrl, (client) =>
           client[ORCHESTRATION_WS_METHODS.searchThreads]({
@@ -6887,437 +7163,6 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
     }).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
 
-  it.effect(
-    "subscribeShell snapshot path does not lose events published during the snapshot read",
-    () =>
-      Effect.gen(function* () {
-        // Gate the snapshot read so we can publish a live event *after* the
-        // subscription is established but *before* the snapshot DB read returns.
-        // The live subscription must be forked before the read; otherwise this
-        // event falls into the gap and is dropped.
-        const snapshotGate = yield* Deferred.make<void>();
-        const domainEvents = yield* PubSub.unbounded<OrchestrationEvent>();
-        const midReadEvent = makeThreadMessageSentEvent({ sequence: 5, streaming: false });
-
-        yield* buildAppUnderTest({
-          layers: {
-            orchestrationEngine: {
-              streamDomainEvents: Stream.fromPubSub(domainEvents),
-            },
-            projectionSnapshotQuery: {
-              getShellSnapshot: () =>
-                Deferred.await(snapshotGate).pipe(
-                  Effect.as({
-                    snapshotSequence: 1,
-                    epoch: "test-epoch",
-                    projects: [],
-                    threads: [],
-                    updatedAt: "2026-01-01T00:00:00.000Z",
-                  }),
-                ),
-              getThreadShellById: () =>
-                Effect.succeed(Option.some(makeDefaultOrchestrationThreadShell())),
-            },
-          },
-        });
-
-        const wsUrl = yield* getWsServerUrl("/ws");
-        const items = yield* Effect.scoped(
-          withWsRpcClient(wsUrl, (client) =>
-            Effect.gen(function* () {
-              const collectFiber = yield* client[ORCHESTRATION_WS_METHODS.subscribeShell]({}).pipe(
-                Stream.take(2),
-                Stream.runCollect,
-                Effect.forkChild,
-              );
-              // Give the server time to attach the live subscription (forked
-              // before the gated snapshot read), then publish the event that
-              // occurs during the read window and release the read.
-              yield* Effect.sleep(Duration.millis(100));
-              yield* PubSub.publish(domainEvents, midReadEvent);
-              yield* Effect.sleep(Duration.millis(50));
-              yield* Deferred.succeed(snapshotGate, undefined);
-              return yield* Fiber.join(collectFiber);
-            }),
-          ),
-        );
-
-        const [first, second] = Array.from(items);
-        assert.equal(first?.kind, "snapshot");
-        assert.equal(second?.kind, "thread-upserted");
-        assert.equal(second?.kind === "thread-upserted" ? second.sequence : -1, 5);
-      }).pipe(Effect.provide(NodeHttpServer.layerTest), TestClock.withLive),
-  );
-
-  it.effect(
-    "subscribeShell skips shell frames for streaming assistant deltas but emits on completion",
-    () =>
-      Effect.gen(function* () {
-        const shellReads: Array<string> = [];
-        const streamingDelta = makeThreadMessageSentEvent({ sequence: 10, streaming: true });
-        const completed = makeThreadMessageSentEvent({ sequence: 11, streaming: false });
-
-        yield* buildAppUnderTest({
-          layers: {
-            orchestrationEngine: {
-              streamDomainEvents: Stream.make(streamingDelta, completed),
-            },
-            projectionSnapshotQuery: {
-              getThreadShellById: (threadId) =>
-                Effect.sync(() => {
-                  shellReads.push(threadId);
-                  return Option.some(makeDefaultOrchestrationThreadShell());
-                }),
-            },
-          },
-        });
-
-        const wsUrl = yield* getWsServerUrl("/ws");
-        const items = yield* Effect.scoped(
-          withWsRpcClient(wsUrl, (client) =>
-            client[ORCHESTRATION_WS_METHODS.subscribeShell]({}).pipe(
-              Stream.take(2),
-              Stream.runCollect,
-            ),
-          ),
-        );
-
-        const [first, second] = Array.from(items);
-        assert.equal(first?.kind, "snapshot");
-        // Only the non-streaming completion produces a thread-upserted frame; the
-        // streaming delta is skipped, so getThreadShellById runs once, not twice.
-        assert.equal(second?.kind, "thread-upserted");
-        assert.equal(second?.kind === "thread-upserted" ? second.sequence : -1, 11);
-        assert.equal(shellReads.length, 1);
-      }).pipe(Effect.provide(NodeHttpServer.layerTest)),
-  );
-
-  it.effect(
-    "subscribeShell afterSequence falls back to a snapshot frame above the replay threshold",
-    () =>
-      Effect.gen(function* () {
-        // Emit more catch-up events than the replay threshold so the server sends
-        // a fresh snapshot frame instead of replaying the whole tail.
-        const bigCatchUp = Stream.range(1, 2100).pipe(
-          Stream.map((sequence) => makeThreadMessageSentEvent({ sequence, streaming: false })),
-        );
-
-        yield* buildAppUnderTest({
-          layers: {
-            orchestrationEngine: {
-              readEvents: () => bigCatchUp,
-              streamDomainEvents: Stream.empty,
-            },
-            projectionSnapshotQuery: {
-              getShellSnapshot: () =>
-                Effect.succeed({
-                  snapshotSequence: 2100,
-                  epoch: "test-epoch",
-                  projects: [],
-                  threads: [],
-                  updatedAt: "2026-01-01T00:00:00.000Z",
-                }),
-              getThreadShellById: () =>
-                Effect.succeed(Option.some(makeDefaultOrchestrationThreadShell())),
-            },
-          },
-        });
-
-        const wsUrl = yield* getWsServerUrl("/ws");
-        const items = yield* Effect.scoped(
-          withWsRpcClient(wsUrl, (client) =>
-            client[ORCHESTRATION_WS_METHODS.subscribeShell]({ afterSequence: 0 }).pipe(
-              Stream.take(1),
-              Stream.runCollect,
-            ),
-          ),
-        );
-
-        const [first] = Array.from(items);
-        assert.equal(first?.kind, "snapshot");
-        assert.equal(first?.kind === "snapshot" ? first.snapshot.snapshotSequence : -1, 2100);
-      }).pipe(Effect.provide(NodeHttpServer.layerTest)),
-  );
-
-  it.effect("subscribeShell afterSequence replays events when below the replay threshold", () =>
-    Effect.gen(function* () {
-      const smallCatchUp = Stream.make(
-        makeThreadMessageSentEvent({ sequence: 1, streaming: false }),
-        makeThreadMessageSentEvent({ sequence: 2, streaming: false }),
-      );
-
-      yield* buildAppUnderTest({
-        layers: {
-          orchestrationEngine: {
-            readEvents: () => smallCatchUp,
-            streamDomainEvents: Stream.empty,
-          },
-          projectionSnapshotQuery: {
-            getThreadShellById: () =>
-              Effect.succeed(Option.some(makeDefaultOrchestrationThreadShell())),
-          },
-        },
-      });
-
-      const wsUrl = yield* getWsServerUrl("/ws");
-      const items = yield* Effect.scoped(
-        withWsRpcClient(wsUrl, (client) =>
-          client[ORCHESTRATION_WS_METHODS.subscribeShell]({ afterSequence: 0 }).pipe(
-            Stream.take(2),
-            Stream.runCollect,
-          ),
-        ),
-      );
-
-      const [first, second] = Array.from(items);
-      // No snapshot frame: catch-up events are replayed directly.
-      assert.equal(first?.kind, "thread-upserted");
-      assert.equal(second?.kind, "thread-upserted");
-    }).pipe(Effect.provide(NodeHttpServer.layerTest)),
-  );
-
-  it.effect(
-    "subscribeThread afterSequence falls back to a snapshot frame above the replay threshold",
-    () =>
-      Effect.gen(function* () {
-        const threadId = defaultThreadId;
-        const bigCatchUp = Stream.range(1, 2100).pipe(
-          Stream.map((sequence) =>
-            makeThreadMessageSentEvent({ sequence, streaming: true, threadId }),
-          ),
-        );
-
-        yield* buildAppUnderTest({
-          layers: {
-            orchestrationEngine: {
-              readEvents: () => bigCatchUp,
-              streamDomainEvents: Stream.empty,
-            },
-            projectionSnapshotQuery: {
-              getThreadDetailSnapshot: () =>
-                Effect.succeed(
-                  Option.some({
-                    snapshotSequence: 2100,
-                    epoch: "test-epoch",
-                    thread: makeDefaultOrchestrationReadModel().threads[0]!,
-                  }),
-                ),
-            },
-          },
-        });
-
-        const wsUrl = yield* getWsServerUrl("/ws");
-        const items = yield* Effect.scoped(
-          withWsRpcClient(wsUrl, (client) =>
-            client[ORCHESTRATION_WS_METHODS.subscribeThread]({ threadId, afterSequence: 0 }).pipe(
-              Stream.take(1),
-              Stream.runCollect,
-            ),
-          ),
-        );
-
-        const [first] = Array.from(items);
-        assert.equal(first?.kind, "snapshot");
-        assert.equal(first?.kind === "snapshot" ? first.snapshot.snapshotSequence : -1, 2100);
-      }).pipe(Effect.provide(NodeHttpServer.layerTest)),
-  );
-
-  it.effect(
-    "subscribeThread snapshot path does not lose events published during the snapshot read",
-    () =>
-      Effect.gen(function* () {
-        const threadId = defaultThreadId;
-        const snapshotGate = yield* Deferred.make<void>();
-        const domainEvents = yield* PubSub.unbounded<OrchestrationEvent>();
-        const midReadEvent = makeThreadMessageSentEvent({
-          sequence: 7,
-          streaming: false,
-          threadId,
-        });
-
-        yield* buildAppUnderTest({
-          layers: {
-            orchestrationEngine: {
-              streamDomainEvents: Stream.fromPubSub(domainEvents),
-            },
-            projectionSnapshotQuery: {
-              getThreadDetailSnapshot: () =>
-                Deferred.await(snapshotGate).pipe(
-                  Effect.as(
-                    Option.some({
-                      snapshotSequence: 1,
-                      epoch: "test-epoch",
-                      thread: makeDefaultOrchestrationReadModel().threads[0]!,
-                    }),
-                  ),
-                ),
-            },
-          },
-        });
-
-        const wsUrl = yield* getWsServerUrl("/ws");
-        const items = yield* Effect.scoped(
-          withWsRpcClient(wsUrl, (client) =>
-            Effect.gen(function* () {
-              const collectFiber = yield* client[ORCHESTRATION_WS_METHODS.subscribeThread]({
-                threadId,
-              }).pipe(Stream.take(2), Stream.runCollect, Effect.forkChild);
-              yield* Effect.sleep(Duration.millis(100));
-              yield* PubSub.publish(domainEvents, midReadEvent);
-              yield* Effect.sleep(Duration.millis(50));
-              yield* Deferred.succeed(snapshotGate, undefined);
-              return yield* Fiber.join(collectFiber);
-            }),
-          ),
-        );
-
-        const [first, second] = Array.from(items);
-        assert.equal(first?.kind, "snapshot");
-        assert.equal(second?.kind, "event");
-        assert.equal(second?.kind === "event" ? second.event.sequence : -1, 7);
-      }).pipe(Effect.provide(NodeHttpServer.layerTest), TestClock.withLive),
-  );
-
-  it.effect(
-    "subscribeShell serves a fresh snapshot when the resume epoch mismatches the server",
-    () =>
-      Effect.gen(function* () {
-        // A warm client resuming after a server DB reset/restore passes a stale
-        // epoch. The server must ignore the cursor and serve a fresh snapshot
-        // instead of a cursor-based replay the client could never reconcile.
-        let replayCalls = 0;
-
-        yield* buildAppUnderTest({
-          layers: {
-            orchestrationEngine: {
-              readEvents: () => {
-                replayCalls += 1;
-                return Stream.make(makeThreadMessageSentEvent({ sequence: 1, streaming: false }));
-              },
-              streamDomainEvents: Stream.empty,
-            },
-            projectionSnapshotQuery: {
-              getSnapshotSequence: () =>
-                Effect.succeed({ snapshotSequence: 3, epoch: "server-epoch" }),
-              getShellSnapshot: () =>
-                Effect.succeed({
-                  snapshotSequence: 3,
-                  epoch: "server-epoch",
-                  projects: [],
-                  threads: [],
-                  updatedAt: "2026-01-01T00:00:00.000Z",
-                }),
-            },
-          },
-        });
-
-        const wsUrl = yield* getWsServerUrl("/ws");
-        const items = yield* Effect.scoped(
-          withWsRpcClient(wsUrl, (client) =>
-            client[ORCHESTRATION_WS_METHODS.subscribeShell]({
-              afterSequence: 0,
-              epoch: "client-epoch",
-            }).pipe(Stream.take(1), Stream.runCollect),
-          ),
-        );
-
-        const [first] = Array.from(items);
-        assert.equal(first?.kind, "snapshot");
-        assert.equal(first?.kind === "snapshot" ? first.snapshot.snapshotSequence : -1, 3);
-        assert.equal(first?.kind === "snapshot" ? first.snapshot.epoch : "", "server-epoch");
-        // The mismatched epoch short-circuits before any cursor replay.
-        assert.equal(replayCalls, 0);
-      }).pipe(Effect.provide(NodeHttpServer.layerTest)),
-  );
-
-  it.effect("subscribeShell replays events when the resume epoch matches the server", () =>
-    Effect.gen(function* () {
-      // A concrete but matching epoch means the DB was not reset, so the
-      // cursor-based replay path runs exactly as before.
-      yield* buildAppUnderTest({
-        layers: {
-          orchestrationEngine: {
-            readEvents: () =>
-              Stream.make(makeThreadMessageSentEvent({ sequence: 1, streaming: false })),
-            streamDomainEvents: Stream.empty,
-          },
-          projectionSnapshotQuery: {
-            getSnapshotSequence: () =>
-              Effect.succeed({ snapshotSequence: 3, epoch: "server-epoch" }),
-            getThreadShellById: () =>
-              Effect.succeed(Option.some(makeDefaultOrchestrationThreadShell())),
-          },
-        },
-      });
-
-      const wsUrl = yield* getWsServerUrl("/ws");
-      const items = yield* Effect.scoped(
-        withWsRpcClient(wsUrl, (client) =>
-          client[ORCHESTRATION_WS_METHODS.subscribeShell]({
-            afterSequence: 0,
-            epoch: "server-epoch",
-          }).pipe(Stream.take(1), Stream.runCollect),
-        ),
-      );
-
-      const [first] = Array.from(items);
-      // No snapshot frame: catch-up events are replayed directly.
-      assert.equal(first?.kind, "thread-upserted");
-    }).pipe(Effect.provide(NodeHttpServer.layerTest)),
-  );
-
-  it.effect(
-    "subscribeThread serves a fresh snapshot when the resume epoch mismatches the server",
-    () =>
-      Effect.gen(function* () {
-        const threadId = defaultThreadId;
-        let replayCalls = 0;
-
-        yield* buildAppUnderTest({
-          layers: {
-            orchestrationEngine: {
-              readEvents: () => {
-                replayCalls += 1;
-                return Stream.make(
-                  makeThreadMessageSentEvent({ sequence: 1, streaming: false, threadId }),
-                );
-              },
-              streamDomainEvents: Stream.empty,
-            },
-            projectionSnapshotQuery: {
-              getSnapshotSequence: () =>
-                Effect.succeed({ snapshotSequence: 4, epoch: "server-epoch" }),
-              getThreadDetailSnapshot: () =>
-                Effect.succeed(
-                  Option.some({
-                    snapshotSequence: 4,
-                    epoch: "server-epoch",
-                    thread: makeDefaultOrchestrationReadModel().threads[0]!,
-                  }),
-                ),
-            },
-          },
-        });
-
-        const wsUrl = yield* getWsServerUrl("/ws");
-        const items = yield* Effect.scoped(
-          withWsRpcClient(wsUrl, (client) =>
-            client[ORCHESTRATION_WS_METHODS.subscribeThread]({
-              threadId,
-              afterSequence: 0,
-              epoch: "client-epoch",
-            }).pipe(Stream.take(1), Stream.runCollect),
-          ),
-        );
-
-        const [first] = Array.from(items);
-        assert.equal(first?.kind, "snapshot");
-        assert.equal(first?.kind === "snapshot" ? first.snapshot.snapshotSequence : -1, 4);
-        assert.equal(first?.kind === "snapshot" ? first.snapshot.epoch : "", "server-epoch");
-        assert.equal(replayCalls, 0);
-      }).pipe(Effect.provide(NodeHttpServer.layerTest)),
-  );
-
   it.effect("marks an empty shell catch-up replay as synchronized when requested", () =>
     Effect.gen(function* () {
       yield* buildAppUnderTest({
@@ -7349,7 +7194,7 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
         layers: {
           projectionSnapshotQuery: {
             getThreadDetailSnapshot: () =>
-              Effect.succeed(Option.some({ snapshotSequence: 1, epoch: "test-epoch", thread })),
+              Effect.succeed(Option.some({ snapshotSequence: 1, thread })),
           },
         },
       });
@@ -7400,7 +7245,6 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
                 yield* PubSub.publish(liveEvents, deletedEvent);
                 return {
                   snapshotSequence: 1,
-                  epoch: "test-epoch",
                   projects: [],
                   threads: [makeDefaultOrchestrationThreadShell()],
                   updatedAt: "2026-01-01T00:00:00.000Z",
@@ -7462,7 +7306,7 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
               Effect.gen(function* () {
                 yield* Effect.sleep("25 millis");
                 yield* PubSub.publish(liveEvents, messageEvent);
-                return Option.some({ snapshotSequence: 1, epoch: "test-epoch", thread });
+                return Option.some({ snapshotSequence: 1, thread });
               }),
           },
         },
@@ -7502,7 +7346,7 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
                   makeLiveToolActivityEvent(3),
                   makeLiveToolActivityEvent(4),
                 ]);
-                return Option.some({ snapshotSequence: 1, epoch: "test-epoch", thread });
+                return Option.some({ snapshotSequence: 1, thread });
               }),
           },
         },
@@ -7547,7 +7391,7 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
                     path: "apps/server/src/server.test.ts",
                   }),
                 ]);
-                return Option.some({ snapshotSequence: 1, epoch: "test-epoch", thread });
+                return Option.some({ snapshotSequence: 1, thread });
               }),
           },
         },
@@ -7648,7 +7492,7 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
                   messageEvent,
                   makeLiveToolActivityEvent(4, "tool.completed"),
                 ]);
-                return Option.some({ snapshotSequence: 1, epoch: "test-epoch", thread });
+                return Option.some({ snapshotSequence: 1, thread });
               }),
           },
         },
@@ -7701,7 +7545,7 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
           },
           projectionSnapshotQuery: {
             getThreadDetailSnapshot: () =>
-              Effect.succeed(Option.some({ snapshotSequence: 100_000, epoch: "test-epoch", thread })),
+              Effect.succeed(Option.some({ snapshotSequence: 100_000, thread })),
           },
         },
       });
@@ -7746,7 +7590,7 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
           },
           projectionSnapshotQuery: {
             getThreadDetailSnapshot: () =>
-              Effect.succeed(Option.some({ snapshotSequence: 5, epoch: "test-epoch", thread })),
+              Effect.succeed(Option.some({ snapshotSequence: 5, thread })),
           },
         },
       });
@@ -7859,7 +7703,6 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
             getShellSnapshot: () =>
               Effect.succeed({
                 snapshotSequence: 100_000,
-                epoch: "test-epoch",
                 projects: [],
                 threads: [makeDefaultOrchestrationThreadShell({ id: snapshotThreadId })],
                 updatedAt: now,
@@ -7913,11 +7756,10 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
                 return { eventCount: 5, payloadBytes: 8 * 1024 * 1024 + 1 };
               }),
             getThreadDetailSnapshot: () =>
-              Effect.succeed(Option.some({ snapshotSequence: 5, epoch: "test-epoch", thread })),
+              Effect.succeed(Option.some({ snapshotSequence: 5, thread })),
             getShellSnapshot: () =>
               Effect.succeed({
                 snapshotSequence: 5,
-                epoch: "test-epoch",
                 projects: [],
                 threads: [shell],
                 updatedAt: "2026-01-01T00:00:00.000Z",
@@ -7972,7 +7814,6 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
             getShellSnapshot: () =>
               Effect.succeed({
                 snapshotSequence: 5,
-                epoch: "test-epoch",
                 projects: [],
                 threads: [],
                 updatedAt: "2026-01-01T00:00:00.000Z",
@@ -8357,74 +8198,6 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
       const [first] = Array.from(items);
       assert.equal(first?.kind, "project-removed");
       assert.equal(first?.kind === "project-removed" ? first.projectId : null, projectId);
-    }).pipe(Effect.provide(NodeHttpServer.layerTest)),
-  );
-
-  it.effect("enriches replayed project events with repository identity metadata", () =>
-    Effect.gen(function* () {
-      const repositoryIdentity = {
-        canonicalKey: "github.com/t3tools/t3code",
-        locator: {
-          source: "git-remote" as const,
-          remoteName: "origin",
-          remoteUrl: "git@github.com:T3Tools/t3code.git",
-        },
-        displayName: "T3Tools/t3code",
-        provider: "github",
-        owner: "T3Tools",
-        name: "t3code",
-      };
-
-      yield* buildAppUnderTest({
-        layers: {
-          orchestrationEngine: {
-            readEvents: (_fromSequenceExclusive) =>
-              Stream.make({
-                sequence: 1,
-                eventId: EventId.make("event-1"),
-                aggregateKind: "project",
-                aggregateId: defaultProjectId,
-                occurredAt: "2026-04-05T00:00:00.000Z",
-                commandId: null,
-                causationEventId: null,
-                correlationId: null,
-                metadata: {},
-                type: "project.created",
-                payload: {
-                  projectId: defaultProjectId,
-                  title: "Default Project",
-                  workspaceRoot: "/tmp/default-project",
-                  defaultModelSelection,
-                  scripts: [],
-                  space: null,
-                  createdAt: "2026-04-05T00:00:00.000Z",
-                  updatedAt: "2026-04-05T00:00:00.000Z",
-                },
-              } satisfies Extract<OrchestrationEvent, { type: "project.created" }>),
-          },
-          repositoryIdentityResolver: {
-            resolve: () => Effect.succeed(repositoryIdentity),
-          },
-        },
-      });
-
-      const wsUrl = yield* getWsServerUrl("/ws");
-      const replayResult = yield* Effect.scoped(
-        withWsRpcClient(wsUrl, (client) =>
-          client[ORCHESTRATION_WS_METHODS.replayEvents]({
-            fromSequenceExclusive: 0,
-          }),
-        ),
-      );
-
-      const replayedEvent = replayResult[0];
-      assert.equal(replayedEvent?.type, "project.created");
-      assert.deepEqual(
-        replayedEvent && replayedEvent.type === "project.created"
-          ? replayedEvent.payload.repositoryIdentity
-          : null,
-        repositoryIdentity,
-      );
     }).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
 

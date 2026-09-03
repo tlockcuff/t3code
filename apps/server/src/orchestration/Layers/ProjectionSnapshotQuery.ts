@@ -5,23 +5,17 @@ import {
   MessageId,
   NonNegativeInt,
   OrchestrationCheckpointFile,
-  OrchestrationListContextUsageResult,
-  OrchestrationListTokenUsageLedgerResult,
   OrchestrationProposedPlanId,
   OrchestrationReadModel,
   OrchestrationThreadSearchSource,
   OrchestrationShellSnapshot,
   OrchestrationThread,
   OrchestrationThreadDetailSnapshot,
-  PositiveInt,
   ProjectScript,
-  SNAPSHOT_EPOCH_WILDCARD,
+  ProjectIconOverride,
   TurnId,
   type OrchestrationCheckpointSummary,
-  type OrchestrationContextUsageThread,
   type OrchestrationLatestTurn,
-  type OrchestrationListContextUsageInput,
-  type OrchestrationListTokenUsageLedgerInput,
   type OrchestrationMessage,
   type OrchestrationProjectShell,
   type OrchestrationProposedPlan,
@@ -76,7 +70,6 @@ import {
   type ProjectionThreadDetailQuery,
   type ProjectionSnapshotQueryShape,
 } from "../Services/ProjectionSnapshotQuery.ts";
-import { listUsageLedgerAggregates } from "../../usage/usageLedger.ts";
 
 const decodeReadModel = Schema.decodeUnknownEffect(OrchestrationReadModel);
 const decodeShellSnapshot = Schema.decodeUnknownEffect(OrchestrationShellSnapshot);
@@ -85,35 +78,14 @@ const decodeThread = Schema.decodeUnknownEffect(OrchestrationThread);
 // activity window. Applying the limit in SQL avoids decoding an unbounded
 // payload_json set before the projector can enforce that invariant.
 const THREAD_DETAIL_ACTIVITY_LIMIT = 500;
-const decodeContextUsageResult = Schema.decodeUnknownEffect(OrchestrationListContextUsageResult);
-const decodeTokenUsageLedgerResult = Schema.decodeUnknownEffect(
-  OrchestrationListTokenUsageLedgerResult,
-);
-const ContextUsagePayloadSchema = Schema.Struct({
-  usedTokens: NonNegativeInt,
-  maxTokens: Schema.optional(PositiveInt),
-  totalProcessedTokens: Schema.optional(NonNegativeInt),
-  inputTokens: Schema.optional(NonNegativeInt),
-  outputTokens: Schema.optional(NonNegativeInt),
-  cachedInputTokens: Schema.optional(NonNegativeInt),
-  compactsAutomatically: Schema.optional(Schema.Boolean),
-});
-const decodeContextUsagePayload = Schema.decodeUnknownOption(ContextUsagePayloadSchema);
-const ContextUsageRowSchema = Schema.Struct({
-  threadId: ThreadId,
-  projectId: ProjectId,
-  projectTitle: Schema.String,
-  title: Schema.String,
-  archivedAt: Schema.NullOr(IsoDateTime),
-  updatedAt: IsoDateTime,
-  payloadJson: Schema.String,
-});
 // Snapshot payloads are decoded and projected in small sequential batches so
 // one client read does not retain the raw payloads for the full activity window.
 const THREAD_DETAIL_ACTIVITY_PAYLOAD_BATCH_SIZE = 25;
 const ProjectionProjectDbRowSchema = ProjectionProject.mapFields(
   Struct.assign({
     defaultModelSelection: Schema.NullOr(Schema.fromJsonString(ModelSelection)),
+    autoPull: Schema.Number,
+    projectIcon: Schema.NullOr(Schema.fromJsonString(ProjectIconOverride)),
     scripts: Schema.fromJsonString(Schema.Array(ProjectScript)),
   }),
 );
@@ -157,9 +129,6 @@ const ProjectionLatestTurnDbRowSchema = Schema.Struct({
   sourceProposedPlanId: Schema.NullOr(OrchestrationProposedPlanId),
 });
 const ProjectionStateDbRowSchema = ProjectionState;
-const ProjectionEpochRowSchema = Schema.Struct({
-  epoch: Schema.String,
-});
 const ProjectionCountsRowSchema = Schema.Struct({
   projectCount: Schema.Number,
   threadCount: Schema.Number,
@@ -381,9 +350,10 @@ function mapProjectShellRow(
     repositoryIdentity,
     defaultModelSelection: row.defaultModelSelection,
     defaultThreadEnvMode: row.defaultThreadEnvMode,
+    autoPull: row.autoPull === 1,
     faviconPath: row.faviconPath ?? null,
+    projectIcon: row.projectIcon ?? null,
     scripts: row.scripts,
-    space: row.space,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -474,9 +444,10 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           workspace_root AS "workspaceRoot",
           default_model_selection_json AS "defaultModelSelection",
           default_thread_env_mode AS "defaultThreadEnvMode",
+          auto_pull AS "autoPull",
           favicon_path AS "faviconPath",
+          project_icon_json AS "projectIcon",
           scripts_json AS "scripts",
-          space,
           created_at AS "createdAt",
           updated_at AS "updatedAt",
           deleted_at AS "deletedAt"
@@ -517,7 +488,6 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           pending_approval_count AS "pendingApprovalCount",
           pending_user_input_count AS "pendingUserInputCount",
           has_actionable_proposed_plan AS "hasActionableProposedPlan",
-          has_running_subagents AS "hasRunningSubagents",
           deleted_at AS "deletedAt"
         FROM projection_threads
         ORDER BY created_at ASC, thread_id ASC
@@ -556,7 +526,6 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           pending_approval_count AS "pendingApprovalCount",
           pending_user_input_count AS "pendingUserInputCount",
           has_actionable_proposed_plan AS "hasActionableProposedPlan",
-          has_running_subagents AS "hasRunningSubagents",
           deleted_at AS "deletedAt"
         FROM projection_threads
         WHERE deleted_at IS NULL
@@ -597,7 +566,6 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           pending_approval_count AS "pendingApprovalCount",
           pending_user_input_count AS "pendingUserInputCount",
           has_actionable_proposed_plan AS "hasActionableProposedPlan",
-          has_running_subagents AS "hasRunningSubagents",
           deleted_at AS "deletedAt"
         FROM projection_threads
         WHERE deleted_at IS NULL
@@ -860,28 +828,6 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       `,
   });
 
-  const readEpochRow = SqlSchema.findOne({
-    Request: Schema.Void,
-    Result: ProjectionEpochRowSchema,
-    execute: () =>
-      sql`
-        SELECT epoch
-        FROM projection_epoch
-        WHERE id = 1
-        LIMIT 1
-      `,
-  });
-
-  // Read the per-database epoch minted by migration 037. It never changes for a
-  // given DB file, so any concrete value is safe to reuse. A missing row or read
-  // error (e.g. an unmigrated DB) degrades to the wildcard so epoch checks stay
-  // a no-op and never break resume for older databases.
-  const readEpoch: () => Effect.Effect<string, never> = () =>
-    readEpochRow(undefined).pipe(
-      Effect.map((row) => row.epoch),
-      Effect.catchCause(() => Effect.succeed(SNAPSHOT_EPOCH_WILDCARD)),
-    );
-
   const readEventReplayStats = SqlSchema.findOne({
     Request: EventReplayStatsInput,
     Result: EventReplayStatsRowSchema,
@@ -975,9 +921,10 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           workspace_root AS "workspaceRoot",
           default_model_selection_json AS "defaultModelSelection",
           default_thread_env_mode AS "defaultThreadEnvMode",
+          auto_pull AS "autoPull",
           favicon_path AS "faviconPath",
+          project_icon_json AS "projectIcon",
           scripts_json AS "scripts",
-          space,
           created_at AS "createdAt",
           updated_at AS "updatedAt",
           deleted_at AS "deletedAt"
@@ -1000,9 +947,10 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           workspace_root AS "workspaceRoot",
           default_model_selection_json AS "defaultModelSelection",
           default_thread_env_mode AS "defaultThreadEnvMode",
+          auto_pull AS "autoPull",
           favicon_path AS "faviconPath",
+          project_icon_json AS "projectIcon",
           scripts_json AS "scripts",
-          space,
           created_at AS "createdAt",
           updated_at AS "updatedAt",
           deleted_at AS "deletedAt"
@@ -1080,7 +1028,6 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           pending_approval_count AS "pendingApprovalCount",
           pending_user_input_count AS "pendingUserInputCount",
           has_actionable_proposed_plan AS "hasActionableProposedPlan",
-          has_running_subagents AS "hasRunningSubagents",
           deleted_at AS "deletedAt"
         FROM projection_threads
         WHERE thread_id = ${threadId}
@@ -1942,9 +1889,10 @@ pending_approval_requests AS (
                 repositoryIdentity: repositoryIdentities.get(row.projectId) ?? null,
                 defaultModelSelection: row.defaultModelSelection,
                 defaultThreadEnvMode: row.defaultThreadEnvMode,
+                autoPull: row.autoPull === 1,
                 faviconPath: row.faviconPath ?? null,
+                projectIcon: row.projectIcon ?? null,
                 scripts: row.scripts,
-                space: row.space,
                 createdAt: row.createdAt,
                 updatedAt: row.updatedAt,
                 deletedAt: row.deletedAt,
@@ -2078,9 +2026,10 @@ pending_approval_requests AS (
                   workspaceRoot: row.workspaceRoot,
                   defaultModelSelection: row.defaultModelSelection,
                   defaultThreadEnvMode: row.defaultThreadEnvMode,
+                  autoPull: row.autoPull === 1,
                   faviconPath: row.faviconPath ?? null,
+                  projectIcon: row.projectIcon ?? null,
                   scripts: row.scripts,
-                  space: row.space,
                   createdAt: row.createdAt,
                   updatedAt: row.updatedAt,
                   deletedAt: row.deletedAt,
@@ -2291,10 +2240,8 @@ pending_approval_requests AS (
               sessionRows.map((row) => [row.threadId, mapSessionRow(row)] as const),
             );
 
-            const epoch = yield* readEpoch();
             const snapshot = {
               snapshotSequence: computeSnapshotSequence(stateRows),
-              epoch,
               projects: Arr.filterMap(projectRows, (row) =>
                 row.deletedAt === null
                   ? Result.succeed(
@@ -2333,7 +2280,6 @@ pending_approval_requests AS (
                       hasPendingApprovals: row.pendingApprovalCount > 0,
                       hasPendingUserInput: row.pendingUserInputCount > 0,
                       hasActionableProposedPlan: row.hasActionableProposedPlan > 0,
-                      hasRunningSubagents: row.hasRunningSubagents > 0,
                       backgroundLiveness: threadBackgroundLiveness.getThreadBackgroundLiveness(
                         row.threadId,
                       ),
@@ -2444,10 +2390,8 @@ pending_approval_requests AS (
               sessionRows.map((row) => [row.threadId, mapSessionRow(row)] as const),
             );
 
-            const epoch = yield* readEpoch();
             const snapshot = {
               snapshotSequence: computeSnapshotSequence(stateRows),
-              epoch,
               projects: Arr.filterMap(projectRows, (row) =>
                 row.deletedAt === null && activeProjectIds.has(row.projectId)
                   ? Result.succeed(
@@ -2485,7 +2429,6 @@ pending_approval_requests AS (
                   hasPendingApprovals: row.pendingApprovalCount > 0,
                   hasPendingUserInput: row.pendingUserInputCount > 0,
                   hasActionableProposedPlan: row.hasActionableProposedPlan > 0,
-                  hasRunningSubagents: row.hasRunningSubagents > 0,
                   backgroundLiveness: threadBackgroundLiveness.getThreadBackgroundLiveness(
                     row.threadId,
                   ),
@@ -2514,133 +2457,16 @@ pending_approval_requests AS (
         }),
       );
 
-  const listContextUsageRows = SqlSchema.findAll({
-    Request: Schema.Struct({
-      includeArchived: Schema.Boolean,
-    }),
-    Result: ContextUsageRowSchema,
-    execute: ({ includeArchived }) =>
-      sql`
-        WITH latest AS (
-          SELECT
-            a.thread_id AS "threadId",
-            a.created_at AS "updatedAt",
-            a.payload_json AS "payloadJson",
-            ROW_NUMBER() OVER (
-              PARTITION BY a.thread_id
-              ORDER BY COALESCE(a.sequence, -1) DESC, a.created_at DESC, a.activity_id DESC
-            ) AS rn
-          FROM projection_thread_activities a
-          WHERE a.kind = 'context-window.updated'
-        )
-        SELECT
-          t.thread_id AS "threadId",
-          t.project_id AS "projectId",
-          p.title AS "projectTitle",
-          t.title AS "title",
-          t.archived_at AS "archivedAt",
-          latest."updatedAt" AS "updatedAt",
-          latest."payloadJson" AS "payloadJson"
-        FROM latest
-        INNER JOIN projection_threads t
-          ON t.thread_id = latest."threadId"
-        INNER JOIN projection_projects p
-          ON p.project_id = t.project_id
-        WHERE latest.rn = 1
-          AND t.deleted_at IS NULL
-          AND p.deleted_at IS NULL
-          AND (${includeArchived ? 1 : 0} = 1 OR t.archived_at IS NULL)
-        ORDER BY latest."updatedAt" DESC, t.thread_id DESC
-      `,
-  });
-
-  const listContextUsage: ProjectionSnapshotQueryShape["listContextUsage"] = (input = {}) =>
-    listContextUsageRows({
-      includeArchived: input.includeArchived === true,
-    }).pipe(
+  const getSnapshotSequence: ProjectionSnapshotQueryShape["getSnapshotSequence"] = () =>
+    listProjectionStateRows(undefined).pipe(
       Effect.mapError(
         toPersistenceSqlOrDecodeError(
-          "ProjectionSnapshotQuery.listContextUsage:query",
-          "ProjectionSnapshotQuery.listContextUsage:decodeRows",
+          "ProjectionSnapshotQuery.getSnapshotSequence:query",
+          "ProjectionSnapshotQuery.getSnapshotSequence:decodeRows",
         ),
       ),
-      Effect.flatMap((rows) => {
-        const projectIdFilter = input.projectId;
-        const threads: Array<OrchestrationContextUsageThread> = [];
-        for (const row of rows) {
-          if (projectIdFilter !== undefined && row.projectId !== projectIdFilter) {
-            continue;
-          }
-          let payloadUnknown: unknown;
-          try {
-            payloadUnknown = JSON.parse(row.payloadJson);
-          } catch {
-            continue;
-          }
-          const payload = decodeContextUsagePayload(payloadUnknown);
-          if (Option.isNone(payload) || payload.value.usedTokens <= 0) {
-            continue;
-          }
-          const projectTitle = row.projectTitle.trim();
-          const title = row.title.trim();
-          if (projectTitle.length === 0 || title.length === 0) {
-            continue;
-          }
-          threads.push({
-            threadId: row.threadId,
-            projectId: row.projectId,
-            projectTitle,
-            title,
-            archivedAt: row.archivedAt,
-            updatedAt: row.updatedAt,
-            usedTokens: payload.value.usedTokens,
-            maxTokens: payload.value.maxTokens ?? null,
-            totalProcessedTokens: payload.value.totalProcessedTokens ?? null,
-            inputTokens: payload.value.inputTokens ?? null,
-            outputTokens: payload.value.outputTokens ?? null,
-            cachedInputTokens: payload.value.cachedInputTokens ?? null,
-            ...(payload.value.compactsAutomatically !== undefined
-              ? { compactsAutomatically: payload.value.compactsAutomatically }
-              : {}),
-          });
-        }
-        return decodeContextUsageResult({ threads }).pipe(
-          Effect.mapError(
-            toPersistenceDecodeError("ProjectionSnapshotQuery.listContextUsage:decodeResult"),
-          ),
-        );
-      }),
-    );
-
-  const listTokenUsageLedger: ProjectionSnapshotQueryShape["listTokenUsageLedger"] = (
-    input: OrchestrationListTokenUsageLedgerInput = {},
-  ) =>
-    listUsageLedgerAggregates(input).pipe(
-      Effect.provideService(SqlClient.SqlClient, sql),
-      Effect.flatMap((result) =>
-        decodeTokenUsageLedgerResult(result).pipe(
-          Effect.mapError(
-            toPersistenceDecodeError("ProjectionSnapshotQuery.listTokenUsageLedger:decodeResult"),
-          ),
-        ),
-      ),
-    );
-
-  const getSnapshotSequence: ProjectionSnapshotQueryShape["getSnapshotSequence"] = () =>
-    Effect.all({
-      stateRows: listProjectionStateRows(undefined).pipe(
-        Effect.mapError(
-          toPersistenceSqlOrDecodeError(
-            "ProjectionSnapshotQuery.getSnapshotSequence:query",
-            "ProjectionSnapshotQuery.getSnapshotSequence:decodeRows",
-          ),
-        ),
-      ),
-      epoch: readEpoch(),
-    }).pipe(
-      Effect.map(({ stateRows, epoch }) => ({
+      Effect.map((stateRows) => ({
         snapshotSequence: computeSnapshotSequence(stateRows),
-        epoch,
       })),
     );
 
@@ -2723,9 +2549,10 @@ pending_approval_requests AS (
                     repositoryIdentity,
                     defaultModelSelection: option.value.defaultModelSelection,
                     defaultThreadEnvMode: option.value.defaultThreadEnvMode,
+                    autoPull: option.value.autoPull === 1,
                     faviconPath: option.value.faviconPath ?? null,
+                    projectIcon: option.value.projectIcon ?? null,
                     scripts: option.value.scripts,
-                    space: option.value.space,
                     createdAt: option.value.createdAt,
                     updatedAt: option.value.updatedAt,
                     deletedAt: option.value.deletedAt,
@@ -2903,7 +2730,6 @@ pending_approval_requests AS (
         hasPendingApprovals: threadRow.value.pendingApprovalCount > 0,
         hasPendingUserInput: threadRow.value.pendingUserInputCount > 0,
         hasActionableProposedPlan: threadRow.value.hasActionableProposedPlan > 0,
-        hasRunningSubagents: threadRow.value.hasRunningSubagents > 0,
         backgroundLiveness: threadBackgroundLiveness.getThreadBackgroundLiveness(
           threadRow.value.threadId,
         ),
@@ -3213,12 +3039,8 @@ pending_approval_requests AS (
             if (Option.isNone(thread)) {
               return Option.none<OrchestrationThreadDetailSnapshot>();
             }
-            const { snapshotSequence, epoch } = yield* getSnapshotSequence();
-            return Option.some({
-              snapshotSequence,
-              epoch: epoch ?? SNAPSHOT_EPOCH_WILDCARD,
-              thread: thread.value,
-            });
+            const { snapshotSequence } = yield* getSnapshotSequence();
+            return Option.some({ snapshotSequence, thread: thread.value });
           }
 
           // A malformed or foreign-thread cursor falls back to the first page
@@ -3290,7 +3112,7 @@ pending_approval_requests AS (
               ),
             )).length > 0;
 
-          const { snapshotSequence, epoch } = yield* getSnapshotSequence();
+          const { snapshotSequence } = yield* getSnapshotSequence();
           const watermarkRow = yield* getThreadEventWatermarkRow({
             threadId,
             maxSequence: snapshotSequence,
@@ -3308,7 +3130,6 @@ pending_approval_requests AS (
           });
           return Option.some({
             snapshotSequence,
-            epoch: epoch ?? SNAPSHOT_EPOCH_WILDCARD,
             thread: thread.value,
             page: {
               beforeCursor:
@@ -3341,8 +3162,6 @@ pending_approval_requests AS (
     getSnapshot,
     getShellSnapshot,
     getArchivedShellSnapshot,
-    listContextUsage,
-    listTokenUsageLedger,
     searchThreads,
     getSnapshotSequence,
     getCounts,

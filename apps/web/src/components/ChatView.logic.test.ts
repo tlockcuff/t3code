@@ -1,61 +1,140 @@
 import {
+  CheckpointRef,
   EnvironmentId,
   MessageId,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
+  type ServerProvider,
   ThreadId,
   TurnId,
 } from "@t3tools/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import type { Thread, ThreadShell } from "../types";
+import type { Thread, ThreadShell, TurnDiffSummary } from "../types";
+import type { TimelineEntry } from "../session-logic";
+import { deriveProviderInstanceEntries, NO_PROVIDER_MODEL_SELECTION } from "../providerInstances";
 import type { CodexArtifactTemplate } from "@t3tools/client-runtime/codex-artifact-templates";
+import type { RightPanelSurface } from "../rightPanelStore";
 import {
   MAX_HIDDEN_MOUNTED_PREVIEW_THREADS,
   MAX_HIDDEN_MOUNTED_TERMINAL_THREADS,
+  agentControlledBrowserCloseConfirmation,
   branchMismatchKey,
   buildExpiredTerminalContextToastCopy,
-  buildShellPendingThread,
   buildLoadingThreadFromShell,
+  buildRevertTurnCountByUserMessageId,
   buildThreadTurnInterruptInput,
-  canRestoreComposerDraftAfterSendFailure,
   createLocalDispatchSnapshot,
   deriveComposerSendState,
   dismissBranchMismatchForSession,
   ENVIRONMENT_RECONNECT_WARNING_GRACE_MS,
+  getAntigravitySendBlockReason,
   getStartedThreadModelChangeBlockReason,
-  isVideoPreviewRequestCurrent,
   hasEnvironmentReconnectWarningGraceElapsed,
   hasServerAcknowledgedLocalDispatch,
   isBranchMismatchDismissedForSession,
   reconcileMountedTerminalThreadIds,
   reconcileRetainedMountedThreadIds,
-  resolveDisplayedThreadError,
   resolveBackgroundDraftWorkspaceOptions,
+  resolveComposerInteractionMode,
+  resolveComposerProviderSelection,
   resolveDraftPromotionNavigationTarget,
   resolveThreadMetadataUpdateForNextTurn,
   resolveSendEnvMode,
   resolveDraftHeroState,
   scheduleEnvironmentReconnectWarning,
-  shellIndicatesThreadStarted,
-  shouldRemoveOptimisticMessageOnSendFailure,
   startNewThreadForProject,
   codexArtifactTemplatePromptToAppend,
   shouldDockDraftHeroForSubmission,
   shouldReleaseTimelineAnchorForToolActivity,
+  shouldOpenProactivePullRequest,
+  shouldOpenProactiveTurnDiff,
   shouldShowBranchMismatchBanner,
-  shouldShowEmptyConversationPrompt,
-  shouldShowThreadHistoryLoading,
   shouldShowPlanFollowUpPrompt,
   shouldWriteThreadErrorToCurrentServerThread,
   toolGroupConsumesUpwardNavigation,
 } from "./ChatView.logic";
 
-describe("isVideoPreviewRequestCurrent", () => {
-  it("rejects changed threads and replaced previews", () => {
-    expect(isVideoPreviewRequestCurrent("thread-1", "thread-2", 1, 1)).toBe(false);
-    expect(isVideoPreviewRequestCurrent("thread-1", "thread-1", 1, 2)).toBe(false);
-    expect(isVideoPreviewRequestCurrent("thread-1", "thread-1", 2, 2)).toBe(true);
+describe("agent browser close confirmation", () => {
+  const surfaces = [
+    { id: "browser:one", kind: "preview", resourceId: "tab-1" },
+    { id: "browser:two", kind: "preview", resourceId: "tab-2" },
+    { id: "diff", kind: "diff" },
+  ] satisfies RightPanelSurface[];
+
+  it("only warns for browsers under active agent control", () => {
+    expect(
+      agentControlledBrowserCloseConfirmation(surfaces, {
+        "tab-1": { controller: "none" },
+        "tab-2": { controller: "human" },
+      }),
+    ).toBeNull();
+
+    expect(
+      agentControlledBrowserCloseConfirmation([surfaces[0]!], {
+        "tab-1": { controller: "agent" },
+      }),
+    ).toBe(
+      [
+        "Close browser while the agent is using it?",
+        "The agent is actively controlling this browser. Closing it may interrupt the current browser action.",
+      ].join("\n"),
+    );
+  });
+
+  it("counts every agent-controlled browser in a bulk close", () => {
+    expect(
+      agentControlledBrowserCloseConfirmation(surfaces, {
+        "tab-1": { controller: "agent" },
+        "tab-2": { controller: "agent" },
+      }),
+    ).toContain("Close 2 browsers");
+  });
+});
+
+describe("proactive panels", () => {
+  it("opens a pull request only after a newly observed link appears", () => {
+    expect(shouldOpenProactivePullRequest(undefined, "project:repo:42")).toBe(false);
+    expect(shouldOpenProactivePullRequest(null, "project:repo:42")).toBe(true);
+    expect(shouldOpenProactivePullRequest("project:repo:42", "project:repo:42")).toBe(false);
+    expect(shouldOpenProactivePullRequest("project:repo:42", null)).toBe(false);
+  });
+
+  it("opens the diff only when the observed running turn settles", () => {
+    const turnId = TurnId.make("turn-1");
+    expect(
+      shouldOpenProactiveTurnDiff({
+        previousRunningTurnId: undefined,
+        runningTurnId: null,
+        settledTurnId: turnId,
+        turnCompleted: true,
+      }),
+    ).toBe(false);
+    expect(
+      shouldOpenProactiveTurnDiff({
+        previousRunningTurnId: turnId,
+        runningTurnId: null,
+        settledTurnId: turnId,
+        turnCompleted: true,
+      }),
+    ).toBe(true);
+    expect(
+      shouldOpenProactiveTurnDiff({
+        previousRunningTurnId: turnId,
+        runningTurnId: TurnId.make("turn-2"),
+        settledTurnId: turnId,
+        turnCompleted: true,
+      }),
+    ).toBe(false);
+    expect(
+      shouldOpenProactiveTurnDiff({
+        previousRunningTurnId: turnId,
+        runningTurnId: null,
+        settledTurnId: turnId,
+        turnCompleted: false,
+      }),
+    ).toBe(false);
   });
 });
 
@@ -522,7 +601,6 @@ describe("buildLoadingThreadFromShell", () => {
       hasPendingApprovals: false,
       hasPendingUserInput: false,
       hasActionableProposedPlan: false,
-      hasRunningSubagents: false,
     } satisfies ThreadShell;
 
     expect(buildLoadingThreadFromShell(shell)).toMatchObject({
@@ -589,6 +667,323 @@ describe("buildThreadTurnInterruptInput", () => {
     expect(buildThreadTurnInterruptInput(makeThread({ session: readySession }))).toEqual({
       threadId,
     });
+  });
+});
+
+describe("resolveComposerProviderSelection", () => {
+  const catalogModels: ServerProvider["models"] = [
+    { slug: "gemini-pro", name: "Gemini Pro", isCustom: false, capabilities: null },
+  ];
+
+  function entry(driver: string, instanceId = driver, overrides: Partial<ServerProvider> = {}) {
+    return deriveProviderInstanceEntries([
+      {
+        driver: ProviderDriverKind.make(driver),
+        instanceId: ProviderInstanceId.make(instanceId),
+        enabled: true,
+        installed: true,
+        status: "ready",
+        auth: { status: "authenticated" },
+        version: null,
+        checkedAt: now,
+        models: [],
+        slashCommands: [],
+        skills: [],
+        ...overrides,
+      },
+    ])[0]!;
+  }
+
+  it("uses the custom instance's capability instead of the default instance", () => {
+    const defaultEntry = entry("antigravity", "antigravity", {
+      showInteractionModeToggle: true,
+    });
+    const customEntry = entry("antigravity", "google_work", {
+      showInteractionModeToggle: false,
+    });
+    const selection = resolveComposerProviderSelection({
+      entries: [defaultEntry, customEntry],
+      candidateInstanceIds: [customEntry.instanceId],
+      lockedProvider: null,
+      lockedInstanceId: null,
+    });
+
+    expect(selection.selectedProviderEntry?.instanceId).toBe(customEntry.instanceId);
+    expect(
+      resolveComposerInteractionMode({
+        provider: selection.selectedProviderEntry?.snapshot,
+        planModeEnabled: true,
+        interactionMode: "plan",
+      }),
+    ).toEqual({ enabled: false, interactionMode: "default" });
+  });
+
+  it("uses the fallback provider's plan capability after the draft's instance is disabled", () => {
+    const disabledEntry = entry("antigravity", "antigravity", {
+      enabled: false,
+      showInteractionModeToggle: false,
+    });
+    const fallbackEntry = entry("codex");
+    const selection = resolveComposerProviderSelection({
+      entries: [disabledEntry, fallbackEntry],
+      candidateInstanceIds: [disabledEntry.instanceId],
+      lockedProvider: null,
+      lockedInstanceId: null,
+    });
+
+    expect(selection.selectedProviderEntry?.instanceId).toBe(fallbackEntry.instanceId);
+    expect(
+      resolveComposerInteractionMode({
+        provider: selection.selectedProviderEntry?.snapshot,
+        planModeEnabled: true,
+        interactionMode: "plan",
+      }),
+    ).toEqual({ enabled: true, interactionMode: "plan" });
+  });
+
+  it("keeps a signed-out selection instead of silently switching providers", () => {
+    const signedOutEntry = entry("antigravity", "google_work", {
+      status: "error",
+      auth: { status: "unauthenticated" },
+      models: catalogModels,
+    });
+    const selection = resolveComposerProviderSelection({
+      entries: [entry("codex"), signedOutEntry],
+      candidateInstanceIds: [signedOutEntry.instanceId],
+      lockedProvider: null,
+      lockedInstanceId: null,
+    });
+
+    expect(selection.selectedProviderEntry?.instanceId).toBe(signedOutEntry.instanceId);
+    expect(
+      getAntigravitySendBlockReason(selection.selectedProviderEntry?.snapshot, "gemini-pro"),
+    ).toBe("Sign in to Antigravity in provider settings before sending.");
+  });
+
+  it("blocks sends until the selected Antigravity profile is installed", () => {
+    const provider = entry("antigravity", "google_work", {
+      installed: false,
+      models: catalogModels,
+    }).snapshot;
+
+    expect(getAntigravitySendBlockReason(provider, "gemini-pro")).toBe(
+      "Install Antigravity in provider settings before sending.",
+    );
+  });
+
+  it("blocks sends until Antigravity confirms authentication", () => {
+    const provider = entry("antigravity", "google_work", {
+      auth: { status: "unknown" },
+      models: catalogModels,
+    }).snapshot;
+
+    expect(getAntigravitySendBlockReason(provider, "gemini-pro")).toBe(
+      "Sign in to Antigravity in provider settings before sending.",
+    );
+  });
+
+  it("blocks saved model sends until Antigravity loads its account catalog", () => {
+    expect(getAntigravitySendBlockReason(entry("antigravity").snapshot, "gemini-pro")).toBe(
+      "Refresh Antigravity models in provider settings before sending.",
+    );
+  });
+
+  it("blocks an empty Antigravity selection after the catalog has loaded", () => {
+    const provider = entry("antigravity", "google_work", { models: catalogModels }).snapshot;
+
+    expect(getAntigravitySendBlockReason(provider, "")).toBe(
+      "Choose an Antigravity model before sending.",
+    );
+  });
+
+  it("blocks a saved model that a ready catalog no longer lists", () => {
+    const provider = entry("antigravity", "google_work", {
+      status: "ready",
+      models: catalogModels,
+    }).snapshot;
+
+    expect(getAntigravitySendBlockReason(provider, "saved-model-not-in-current-catalog")).toBe(
+      "That Antigravity model is no longer available. Choose another model.",
+    );
+    expect(getAntigravitySendBlockReason(provider, "gemini-pro")).toBeNull();
+  });
+
+  it("allows a saved native model to retry after a provider error without changing it", () => {
+    const provider = entry("antigravity", "google_work", {
+      status: "error",
+      models: catalogModels,
+    }).snapshot;
+
+    expect(
+      getAntigravitySendBlockReason(provider, "saved-model-not-in-current-catalog"),
+    ).toBeNull();
+  });
+
+  it("keeps existing send behavior for other providers", () => {
+    const provider = entry("codex", "codex", {
+      installed: false,
+      auth: { status: "unknown" },
+      models: [],
+    }).snapshot;
+
+    expect(getAntigravitySendBlockReason(provider, "gpt-model")).toBeNull();
+  });
+
+  it("does not continue an existing Antigravity thread in another profile after deletion", () => {
+    const missingInstanceId = ProviderInstanceId.make("google_work");
+    const selection = resolveComposerProviderSelection({
+      entries: [entry("antigravity")],
+      candidateInstanceIds: [missingInstanceId],
+      lockedProvider: ProviderDriverKind.make("antigravity"),
+      lockedInstanceId: missingInstanceId,
+    });
+
+    expect(selection.selectedProviderEntry).toBeUndefined();
+    expect(selection.unavailableProviderInstanceId).toBe(missingInstanceId);
+  });
+
+  it("does not treat the empty draft placeholder as a provider setup target", () => {
+    const selection = resolveComposerProviderSelection({
+      entries: [entry("antigravity", "antigravity", { enabled: false })],
+      candidateInstanceIds: [NO_PROVIDER_MODEL_SELECTION.instanceId],
+      lockedProvider: null,
+      lockedInstanceId: null,
+    });
+
+    expect(selection.selectedProviderEntry).toBeUndefined();
+    expect(selection.unavailableProviderInstanceId).toBeUndefined();
+  });
+
+  it("keeps the session's continuation group when another instance was selected", () => {
+    const sessionEntry = entry("antigravity", "google_work", {
+      enabled: false,
+      continuation: { groupKey: "work-profile" },
+    });
+    const anotherEntry = entry("antigravity", "google_personal", {
+      continuation: { groupKey: "personal-profile" },
+    });
+    const selection = resolveComposerProviderSelection({
+      entries: [sessionEntry, anotherEntry],
+      candidateInstanceIds: [anotherEntry.instanceId, sessionEntry.instanceId],
+      lockedProvider: ProviderDriverKind.make("antigravity"),
+      lockedInstanceId: sessionEntry.instanceId,
+    });
+
+    expect(selection.selectedProviderEntry).toBeUndefined();
+  });
+});
+
+describe("resolveComposerInteractionMode", () => {
+  it("resets a restored plan draft when the selected instance does not support plan mode", () => {
+    expect(
+      resolveComposerInteractionMode({
+        planModeEnabled: true,
+        provider: { showInteractionModeToggle: false },
+        interactionMode: "plan",
+      }),
+    ).toEqual({ enabled: false, interactionMode: "default" });
+  });
+
+  it("keeps legacy plan behavior for providers that omit the capability", () => {
+    expect(
+      resolveComposerInteractionMode({
+        planModeEnabled: true,
+        provider: {},
+        interactionMode: "plan",
+      }),
+    ).toEqual({ enabled: true, interactionMode: "plan" });
+  });
+
+  it("resets a restored plan draft when the beta setting is off", () => {
+    expect(
+      resolveComposerInteractionMode({
+        planModeEnabled: false,
+        provider: { showInteractionModeToggle: true },
+        interactionMode: "plan",
+      }),
+    ).toEqual({ enabled: false, interactionMode: "default" });
+  });
+
+  it("disables plan mode until the selected provider is available", () => {
+    expect(
+      resolveComposerInteractionMode({
+        planModeEnabled: true,
+        provider: null,
+        interactionMode: "plan",
+      }),
+    ).toEqual({ enabled: false, interactionMode: "default" });
+  });
+});
+
+describe("buildRevertTurnCountByUserMessageId", () => {
+  const userMessageId = MessageId.make("rewind-user-message");
+  const assistantMessageId = MessageId.make("rewind-assistant-message");
+  const turnId = TurnId.make("rewind-turn");
+  const timelineEntries = [
+    {
+      id: userMessageId,
+      kind: "message",
+      createdAt: now,
+      message: {
+        id: userMessageId,
+        role: "user",
+        text: "Update the file",
+        turnId,
+        createdAt: now,
+        updatedAt: now,
+        streaming: false,
+      },
+    },
+    {
+      id: assistantMessageId,
+      kind: "message",
+      createdAt: now,
+      message: {
+        id: assistantMessageId,
+        role: "assistant",
+        text: "Updated the file",
+        turnId,
+        createdAt: now,
+        updatedAt: now,
+        streaming: false,
+      },
+    },
+  ] satisfies ReadonlyArray<TimelineEntry>;
+  const turnDiffSummaryByAssistantMessageId = new Map<MessageId, TurnDiffSummary>([
+    [
+      assistantMessageId,
+      {
+        turnId,
+        checkpointTurnCount: 1,
+        checkpointRef: CheckpointRef.make("refs/t3/checkpoints/rewind-turn"),
+        status: "ready",
+        files: [],
+        assistantMessageId,
+        completedAt: now,
+      },
+    ],
+  ]);
+
+  it("offers the checkpoint before the user message when conversation rollback is supported", () => {
+    expect(
+      buildRevertTurnCountByUserMessageId({
+        supportsConversationRollback: true,
+        timelineEntries,
+        turnDiffSummaryByAssistantMessageId,
+        inferredCheckpointTurnCountByTurnId: {},
+      }),
+    ).toEqual(new Map([[userMessageId, 0]]));
+  });
+
+  it("offers no rewind action when file checkpoints exist but conversation rollback is unsupported", () => {
+    expect(
+      buildRevertTurnCountByUserMessageId({
+        supportsConversationRollback: false,
+        timelineEntries,
+        turnDiffSummaryByAssistantMessageId,
+        inferredCheckpointTurnCountByTurnId: {},
+      }).size,
+    ).toBe(0);
   });
 });
 
@@ -741,214 +1136,6 @@ describe("getStartedThreadModelChangeBlockReason", () => {
       title: "Start a new chat to change models",
       description:
         "This provider does not allow switching models after a conversation has started.",
-    });
-  });
-});
-
-describe("send failure recovery", () => {
-  const emptyComposer = {
-    promptLength: 0,
-    imageCount: 0,
-    terminalContextCount: 0,
-    elementContextCount: 0,
-    previewAnnotationCount: 0,
-    reviewCommentCount: 0,
-  };
-
-  it("always removes the optimistic message on send failure", () => {
-    expect(shouldRemoveOptimisticMessageOnSendFailure()).toBe(true);
-  });
-
-  it("restores the failed draft only when the composer is still empty", () => {
-    expect(canRestoreComposerDraftAfterSendFailure(emptyComposer)).toBe(true);
-  });
-
-  it("does NOT restore the failed draft when the user typed during the send", () => {
-    expect(canRestoreComposerDraftAfterSendFailure({ ...emptyComposer, promptLength: 3 })).toBe(
-      false,
-    );
-  });
-
-  it("does NOT restore when any other composer content is present", () => {
-    expect(canRestoreComposerDraftAfterSendFailure({ ...emptyComposer, imageCount: 1 })).toBe(
-      false,
-    );
-    expect(
-      canRestoreComposerDraftAfterSendFailure({ ...emptyComposer, terminalContextCount: 1 }),
-    ).toBe(false);
-    expect(
-      canRestoreComposerDraftAfterSendFailure({ ...emptyComposer, elementContextCount: 1 }),
-    ).toBe(false);
-    expect(
-      canRestoreComposerDraftAfterSendFailure({ ...emptyComposer, previewAnnotationCount: 1 }),
-    ).toBe(false);
-    expect(
-      canRestoreComposerDraftAfterSendFailure({ ...emptyComposer, reviewCommentCount: 1 }),
-    ).toBe(false);
-  });
-});
-
-describe("thread history empty-state guards", () => {
-  it("detects shell signals that a conversation has already started", () => {
-    expect(shellIndicatesThreadStarted(null)).toBe(false);
-    expect(
-      shellIndicatesThreadStarted({
-        latestTurn: null,
-        session: null,
-        latestUserMessageAt: null,
-      }),
-    ).toBe(false);
-    expect(
-      shellIndicatesThreadStarted({
-        latestTurn: null,
-        session: null,
-        latestUserMessageAt: now,
-      }),
-    ).toBe(true);
-    expect(
-      shellIndicatesThreadStarted({
-        latestTurn: completedTurn,
-        session: null,
-        latestUserMessageAt: null,
-      }),
-    ).toBe(true);
-    expect(
-      shellIndicatesThreadStarted({
-        latestTurn: null,
-        session: readySession,
-        latestUserMessageAt: null,
-      }),
-    ).toBe(true);
-  });
-
-  it("shows history loading while server detail is hydrating", () => {
-    expect(
-      shouldShowThreadHistoryLoading({
-        routeKind: "server",
-        messageCount: 0,
-        detailStatus: "synchronizing",
-        shellIndicatesStarted: false,
-      }),
-    ).toBe(true);
-    expect(
-      shouldShowThreadHistoryLoading({
-        routeKind: "server",
-        messageCount: 0,
-        detailStatus: "empty",
-        shellIndicatesStarted: false,
-      }),
-    ).toBe(true);
-    expect(
-      shouldShowThreadHistoryLoading({
-        routeKind: "server",
-        messageCount: 0,
-        detailStatus: "cached",
-        shellIndicatesStarted: false,
-      }),
-    ).toBe(true);
-  });
-
-  it("shows history loading when live detail is empty but shell says started", () => {
-    expect(
-      shouldShowThreadHistoryLoading({
-        routeKind: "server",
-        messageCount: 0,
-        detailStatus: "live",
-        shellIndicatesStarted: true,
-      }),
-    ).toBe(true);
-  });
-
-  it("does not show history loading for a genuine empty live thread", () => {
-    expect(
-      shouldShowThreadHistoryLoading({
-        routeKind: "server",
-        messageCount: 0,
-        detailStatus: "live",
-        shellIndicatesStarted: false,
-      }),
-    ).toBe(false);
-  });
-
-  it("does not show history loading once messages are present", () => {
-    expect(
-      shouldShowThreadHistoryLoading({
-        routeKind: "server",
-        messageCount: 2,
-        detailStatus: "synchronizing",
-        shellIndicatesStarted: true,
-      }),
-    ).toBe(false);
-  });
-
-  it("only shows the empty conversation prompt when history is idle and empty", () => {
-    expect(
-      shouldShowEmptyConversationPrompt({
-        messageCount: 0,
-        isWorking: false,
-        isHistoryLoading: false,
-      }),
-    ).toBe(true);
-    expect(
-      shouldShowEmptyConversationPrompt({
-        messageCount: 0,
-        isWorking: false,
-        isHistoryLoading: true,
-      }),
-    ).toBe(false);
-    expect(
-      shouldShowEmptyConversationPrompt({
-        messageCount: 0,
-        isWorking: true,
-        isHistoryLoading: false,
-      }),
-    ).toBe(false);
-    expect(
-      shouldShowEmptyConversationPrompt({
-        messageCount: 1,
-        isWorking: false,
-        isHistoryLoading: false,
-      }),
-    ).toBe(false);
-  });
-
-  it("builds a pending thread from shell metadata with empty collections", () => {
-    const shell = {
-      id: threadId,
-      environmentId,
-      projectId,
-      title: "Existing thread",
-      modelSelection: {
-        instanceId: ProviderInstanceId.make("codex"),
-        model: "gpt-5.4",
-      },
-      runtimeMode: "full-access" as const,
-      interactionMode: "default" as const,
-      branch: "main",
-      worktreePath: null,
-      latestTurn: completedTurn,
-      createdAt: now,
-      updatedAt: now,
-      archivedAt: null,
-      session: readySession,
-      latestUserMessageAt: now,
-      hasPendingApprovals: false,
-      hasPendingUserInput: false,
-      hasActionableProposedPlan: false,
-      hasRunningSubagents: false,
-    };
-
-    expect(buildShellPendingThread(shell)).toMatchObject({
-      id: threadId,
-      title: "Existing thread",
-      branch: "main",
-      latestTurn: completedTurn,
-      session: readySession,
-      messages: [],
-      activities: [],
-      proposedPlans: [],
-      checkpoints: [],
-      deletedAt: null,
     });
   });
 });
@@ -1153,45 +1340,6 @@ describe("shouldWriteThreadErrorToCurrentServerThread", () => {
         targetThreadId: threadId,
       }),
     ).toBe(false);
-  });
-});
-
-describe("resolveDisplayedThreadError", () => {
-  it("prefers local errors over server lastError", () => {
-    expect(
-      resolveDisplayedThreadError({
-        localError: "Local failure",
-        serverLastError: "Server failure",
-        dismissedServerError: null,
-      }),
-    ).toBe("Local failure");
-  });
-
-  it("suppresses a dismissed server lastError until it changes", () => {
-    expect(
-      resolveDisplayedThreadError({
-        localError: null,
-        serverLastError: "Sticky server error",
-        dismissedServerError: "Sticky server error",
-      }),
-    ).toBeNull();
-    expect(
-      resolveDisplayedThreadError({
-        localError: null,
-        serverLastError: "A different error",
-        dismissedServerError: "Sticky server error",
-      }),
-    ).toBe("A different error");
-  });
-
-  it("returns null when neither local nor server error is present", () => {
-    expect(
-      resolveDisplayedThreadError({
-        localError: null,
-        serverLastError: null,
-        dismissedServerError: null,
-      }),
-    ).toBeNull();
   });
 });
 

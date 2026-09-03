@@ -1,9 +1,11 @@
 import { useAuth, useUser } from "@clerk/expo";
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import Constants from "expo-constants";
+import * as Notifications from "expo-notifications";
 import { useNavigation } from "@react-navigation/native";
 import { NativeStackScreenOptions } from "../../native/StackHeader";
 import { SymbolView } from "../../components/AppSymbol";
+import * as Effect from "effect/Effect";
 import { AsyncResult } from "effect/unstable/reactivity";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Alert, Linking, Platform, Pressable, ScrollView, View } from "react-native";
@@ -20,8 +22,10 @@ import { AndroidScreenHeader } from "../../components/AndroidScreenHeader";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/AppText";
 import { supportsAgentAwarenessPush } from "../agent-awareness/capabilities";
 import { setLiveActivityUpdatesEnabled } from "../agent-awareness/liveActivityPreferences";
+import { requestAgentNotificationPermission } from "../agent-awareness/notificationPermissions";
 import {
   getAgentAwarenessRegistrationStatus,
+  refreshAgentAwarenessRegistration,
   subscribeAgentAwarenessRegistrationStatus,
 } from "../agent-awareness/remoteRegistration";
 import { refreshManagedRelayEnvironments } from "../cloud/managedRelayState";
@@ -42,6 +46,7 @@ import {
 import {
   findSharedSettingsMismatches,
   pickSharedServerSettings,
+  supportsSharedSettingsSync,
 } from "@t3tools/client-runtime/state/shared-settings";
 import { useThreadListV2Enabled } from "../threads/use-thread-list-v2-enabled";
 import {
@@ -51,12 +56,12 @@ import {
   runAppUpdateCheck,
 } from "../updates/app-updates";
 import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
-import { DeviceNotificationsRow } from "./DeviceNotificationsRow";
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { resolveAgentAwarenessPlatformPresentation } from "./SettingsRouteScreen.logic";
 
+type NotificationStatus = "checking" | "enabled" | "disabled" | "unsupported";
 type LiveActivityStatus = "checking" | "enabled" | "disabled" | "signed-out" | "linking";
 
 // Reflects whether the relay actually accepted this device's registration.
@@ -131,11 +136,6 @@ function LocalSettingsRouteScreen() {
             value={`${environmentCount}`}
             target="SettingsEnvironments"
           />
-          <SettingsRow icon="chart.bar" label="Usage" target="SettingsUsage" />
-          {/* Self-hosted push works without cloud sign-in, so the toggle belongs
-              on the local screen too. Live Activities stay cloud-only (they need
-              the relay's Clerk token exchange). */}
-          <DeviceNotificationsRow />
         </SettingsSection>
 
         <GeneralSettingsSection />
@@ -164,6 +164,7 @@ function ConfiguredSettingsRouteScreen() {
   const { getToken, isLoaded, isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
   const { user } = useUser();
   const { savedConnectionsById } = useSavedRemoteConnections();
+  const [notificationStatus, setNotificationStatus] = useState<NotificationStatus>("checking");
   const [liveActivityStatus, setLiveActivityStatus] = useState<LiveActivityStatus>("checking");
   const deviceRegistered = useDeviceRegistered();
   const liveActivitiesPreferenceEnabled = AsyncResult.isSuccess(preferencesResult)
@@ -177,6 +178,24 @@ function ConfiguredSettingsRouteScreen() {
     if (!isSignedIn) return "Sign in";
     return user?.primaryEmailAddress?.emailAddress ?? "Signed in";
   }, [isLoaded, isSignedIn, user?.primaryEmailAddress?.emailAddress]);
+
+  const refreshNotifications = useCallback(async () => {
+    if (process.env.EXPO_OS !== "ios") {
+      setNotificationStatus("unsupported");
+      return;
+    }
+    const result = await settlePromise(() => Notifications.getPermissionsAsync());
+    if (result._tag === "Failure") {
+      reportAtomCommandResult(result, { label: "notification permission refresh" });
+      setNotificationStatus("disabled");
+      return;
+    }
+    setNotificationStatus(result.value.granted ? "enabled" : "disabled");
+  }, []);
+
+  useEffect(() => {
+    void refreshNotifications();
+  }, [refreshNotifications]);
 
   useEffect(() => {
     if (!isLoaded) {
@@ -200,6 +219,66 @@ function ConfiguredSettingsRouteScreen() {
       preferencesResult.value.liveActivitiesEnabled === false ? "disabled" : "enabled",
     );
   }, [isLoaded, isSignedIn, preferencesResult]);
+
+  const requestNotifications = useCallback(async () => {
+    const result = await settleAsyncResult(() =>
+      runtime.runPromiseExit(
+        requestAgentNotificationPermission.pipe(
+          Effect.tap((permission) =>
+            permission.type === "granted" ? refreshAgentAwarenessRegistration() : Effect.void,
+          ),
+        ),
+      ),
+    );
+    if (result._tag === "Failure") {
+      if (!isAtomCommandInterrupted(result)) {
+        const error = squashAtomCommandFailure(result);
+        Alert.alert(
+          "Notifications unavailable",
+          error instanceof Error ? error.message : "Could not request notification permission.",
+        );
+      }
+      return;
+    }
+    if (result.value.type === "granted") {
+      setNotificationStatus("enabled");
+      // Permission alone is not enough: the switch stays off until the relay
+      // registration succeeds, so tell the user the truth about which happened.
+      if (getAgentAwarenessRegistrationStatus() === "registered") {
+        Alert.alert(
+          "Notifications enabled",
+          "Live Activity notifications are enabled for this device.",
+        );
+      } else {
+        Alert.alert(
+          "Couldn't finish enabling notifications",
+          "Notification access was granted, but this device could not be registered with T3 Connect. Notifications will start once registration succeeds.",
+        );
+      }
+      return;
+    }
+    if (result.value.type === "unsupported") {
+      setNotificationStatus("unsupported");
+      Alert.alert(
+        "Notifications unavailable",
+        "Live Activity notifications are only available on iOS.",
+      );
+      return;
+    }
+    setNotificationStatus("disabled");
+    if (result.value.canAskAgain) {
+      Alert.alert("Notifications disabled", "Notifications were not enabled.");
+      return;
+    }
+    Alert.alert(
+      "Notifications disabled",
+      "Notifications were denied for this app. Open Settings to enable them.",
+      [
+        { text: "Cancel", style: "cancel" },
+        { text: "Open Settings", onPress: () => void Linking.openSettings() },
+      ],
+    );
+  }, []);
 
   const promptSignIn = useCallback(() => {
     Alert.alert(
@@ -288,6 +367,25 @@ function ConfiguredSettingsRouteScreen() {
     promptSignIn,
     savePreferences,
   ]);
+
+  const handleDeviceNotificationsChange = useCallback(
+    (enabled: boolean) => {
+      if (enabled) {
+        void requestNotifications();
+        return;
+      }
+
+      Alert.alert(
+        "Disable notifications",
+        "Notification permission is controlled by iOS. Open Settings to disable notifications for T3 Code.",
+        [
+          { text: "Cancel", style: "cancel" },
+          { text: "Open Settings", onPress: () => void Linking.openSettings() },
+        ],
+      );
+    },
+    [requestNotifications],
+  );
 
   const handleLiveActivitiesChange = useCallback(
     (enabled: boolean) => {
@@ -386,8 +484,24 @@ function ConfiguredSettingsRouteScreen() {
             value={`${environmentCount}`}
             target="SettingsEnvironments"
           />
-          <SettingsRow icon="chart.bar" label="Usage" target="SettingsUsage" />
-          <DeviceNotificationsRow />
+          <SettingsSwitchRow
+            icon="bell.badge"
+            label="Device Notifications"
+            disabled={
+              !agentAwarenessPlatform.supported ||
+              !agentAwarenessPushAvailable ||
+              notificationStatus === "checking" ||
+              notificationStatus === "unsupported"
+            }
+            subtitle={agentAwarenessPlatform.subtitle}
+            // Only reads as on when this device is actually registered with the
+            // relay; otherwise notifications cannot be delivered regardless of
+            // the local iOS permission.
+            value={
+              agentAwarenessPushAvailable && notificationStatus === "enabled" && deviceRegistered
+            }
+            onValueChange={handleDeviceNotificationsChange}
+          />
           <SettingsSwitchRow
             disabled={
               !agentAwarenessPlatform.supported ||
@@ -430,7 +544,6 @@ function GeneralSettingsSection() {
   return (
     <SettingsSection title="General">
       <SettingsRow icon="folder" label="Project Grouping" target="SettingsProjectGrouping" />
-      <SettingsRow icon="speaker.wave.2" label="Read aloud" target="SettingsTts" />
       <AutoSettleSettingsRows />
       <SettingsRow icon="chart.bar.xaxis" label="Usage" target="SettingsUsage" />
     </SettingsSection>
@@ -441,9 +554,9 @@ const AUTO_SETTLE_DEFAULT_DAYS = DEFAULT_SERVER_SETTINGS.sidebarAutoSettleAfterD
 
 /**
  * Auto-settlement is a user preference that every server has to hold. Mobile
- * has no primary environment, so the first connected environment that
- * supports it is the reference value. Edits fan out to every connected
- * environment, and a mismatch row lets the user push the reference out.
+ * has no primary environment, so the first eligible sync target provides the
+ * reference value. Edits fan out to every eligible target, and a mismatch row
+ * lets the user push the reference out.
  */
 function AutoSettleSettingsRows() {
   const { environments } = useEnvironments();
@@ -452,12 +565,8 @@ function AutoSettleSettingsRows() {
     reportFailure: true,
   });
 
-  const connected = environments.filter(
-    (environment) =>
-      environment.connection.phase === "connected" &&
-      environment.serverConfig?.environment.capabilities.threadAutoSettlement === true,
-  );
-  const reference = connected[0] ?? null;
+  const syncTargets = environments.filter(supportsSharedSettingsSync);
+  const reference = syncTargets[0] ?? null;
   const referenceSettings = reference?.serverConfig?.settings ?? null;
 
   const [daysDraft, setDaysDraft] = useState<string | null>(null);
@@ -467,7 +576,7 @@ function AutoSettleSettingsRows() {
   }
 
   const writeToAll = (patch: ServerSettingsPatch) => {
-    for (const environment of connected) {
+    for (const environment of syncTargets) {
       void updateSettings({ environmentId: environment.environmentId, input: { patch } });
     }
   };
@@ -478,7 +587,7 @@ function AutoSettleSettingsRows() {
     environments: environments.map((environment) => ({
       environmentId: environment.environmentId,
       label: environment.label,
-      connected: environment.connection.phase === "connected",
+      syncEligible: supportsSharedSettingsSync(environment),
       settings: environment.serverConfig?.settings ?? null,
     })),
   });
@@ -488,7 +597,7 @@ function AutoSettleSettingsRows() {
     const draft = (daysDraft ?? "").trim();
     setDaysDraft(null);
     // Whole-string check so "3.5" and "3days" are rejected instead of
-    // silently becoming 3 on every connected environment.
+    // silently becoming 3 on every eligible sync target.
     const parsed = /^\d+$/.test(draft) ? Number(draft) : Number.NaN;
     if (
       Number.isInteger(parsed) &&

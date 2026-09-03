@@ -147,8 +147,7 @@ interface ClaudeTurnState {
    */
   readonly synthetic?: boolean;
   readonly items: Array<unknown>;
-  /** Keyed by {@link blockKey} so subagent blocks cannot collide with main-thread ones. */
-  readonly assistantTextBlocks: Map<string, AssistantTextBlockState>;
+  readonly assistantTextBlocks: Map<number, AssistantTextBlockState>;
   readonly assistantTextBlockOrder: Array<AssistantTextBlockState>;
   readonly capturedProposedPlanKeys: Set<string>;
   latestAssistantUsage: unknown | undefined;
@@ -159,10 +158,6 @@ interface ClaudeTurnState {
 interface AssistantTextBlockState {
   readonly itemId: string;
   readonly blockIndex: number;
-  /** Key this block is stored under in `assistantTextBlocks`. See {@link blockKey}. */
-  readonly blockKey: string;
-  /** Set when this block came from a subagent rather than the main thread. */
-  readonly origin?: SubagentOrigin;
   emittedTextDelta: boolean;
   fallbackText: string;
   streamClosed: boolean;
@@ -192,7 +187,10 @@ function toSessionPermissionUpdates(
   suggestions: ReadonlyArray<PermissionUpdate> | undefined,
 ): Array<PermissionUpdate> {
   const sessionScoped = (suggestions ?? []).map(
-    (suggestion): PermissionUpdate => ({ ...suggestion, destination: "session" }),
+    (suggestion): PermissionUpdate => ({
+      ...suggestion,
+      destination: "session",
+    }),
   );
   if (sessionScoped.length > 0) {
     return sessionScoped;
@@ -223,8 +221,6 @@ interface ToolInFlight {
   readonly input: Record<string, unknown>;
   readonly partialInputJson: string;
   readonly lastEmittedInputFingerprint?: string;
-  /** Set when this tool call was made by a subagent rather than the main thread. */
-  readonly origin?: SubagentOrigin;
   /** Owning agent when this tool ran inside a subagent (see attribution note). */
   readonly agentId?: string;
   readonly parentToolUseId?: string;
@@ -235,55 +231,6 @@ interface ClaudeTaskState {
   subject: string;
   status: PlanStep["status"];
   readonly blockedBy: Set<string>;
-}
-
-/**
- * Identifies the subagent a message came from. The Claude SDK stamps every
- * assistant/user/stream_event message with `parent_tool_use_id` — the id of the
- * `Task` tool_use block that spawned the subagent — plus the subagent's type.
- * `undefined` means the message came from the main thread.
- */
-interface SubagentOrigin {
-  readonly parentToolUseId: string;
-  readonly subagentType?: string;
-}
-
-/**
- * Content-block indices restart at 0 for every message, so a subagent's block 0
- * would otherwise clobber the main thread's block 0 in the per-turn block maps.
- * Scoping the key by the spawning tool call keeps them disjoint.
- */
-function blockKey(index: number, origin: SubagentOrigin | undefined): string {
-  return origin ? `${origin.parentToolUseId}:${index}` : `:${index}`;
-}
-
-function subagentOriginOf(message: SDKMessage): SubagentOrigin | undefined {
-  const parentToolUseId =
-    "parent_tool_use_id" in message && typeof message.parent_tool_use_id === "string"
-      ? message.parent_tool_use_id
-      : null;
-  if (!parentToolUseId) {
-    return undefined;
-  }
-  const subagentType =
-    "subagent_type" in message && typeof message.subagent_type === "string"
-      ? message.subagent_type
-      : undefined;
-  return { parentToolUseId, ...(subagentType ? { subagentType } : {}) };
-}
-
-/** Event fields identifying the subagent an event originated from. */
-function subagentEventFields(origin: SubagentOrigin | undefined): {
-  parentItemId?: RuntimeItemId;
-  subagentType?: string;
-} {
-  if (!origin) {
-    return {};
-  }
-  return {
-    parentItemId: asRuntimeItemId(origin.parentToolUseId),
-    ...(origin.subagentType ? { subagentType: origin.subagentType } : {}),
-  };
 }
 
 /**
@@ -352,8 +299,7 @@ interface ClaudeSessionContext {
     id: TurnId;
     items: Array<unknown>;
   }>;
-  /** Keyed by {@link blockKey} so subagent tool blocks cannot collide with main-thread ones. */
-  readonly inFlightTools: Map<string, ToolInFlight>;
+  readonly inFlightTools: Map<number, ToolInFlight>;
   readonly claudeTasks: Map<string, ClaudeTaskState>;
   readonly taskAgents: Map<string, ClaudeTaskAgentState>;
   /**
@@ -379,8 +325,6 @@ interface ClaudeSessionContext {
   lastAssistantUuid: string | undefined;
   lastThreadStartedId: string | undefined;
   stopped: boolean;
-  /** Set when the user interrupts an in-flight turn; next result is treated as interrupted. */
-  interruptRequested: boolean;
 }
 
 interface ClaudeQueryRuntime extends AsyncIterable<SDKMessage> {
@@ -505,19 +449,8 @@ function isInterruptedResult(result: SDKResultMessage): boolean {
     return true;
   }
 
-  if (result.subtype === "success") {
-    return false;
-  }
-
   const errors = resultErrorsText(result);
   if (errors.includes("interrupt")) {
-    return true;
-  }
-
-  // Claude agent-loop diagnostic emitted when cancel/interrupt races mid tool_use
-  // (e.g. `[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=tool_use`).
-  // This is not a user-facing failure — treat it as a clean interrupt.
-  if (errors.includes("[ede_diagnostic]") || errors.includes("ede_diagnostic")) {
     return true;
   }
 
@@ -1385,12 +1318,8 @@ const buildUserMessageEffect = Effect.fn("buildUserMessageEffect")(function* (
   // therefore split into [leading text, "/name trailing text"] so the CLI
   // runs it natively and the prose around it survives. See ClaudeSkillDispatch.
   const dispatch = planClaudeSkillDispatch(text, dependencies.skillNames);
-  if (dispatch) {
-    if (dispatch.leadingText !== undefined) {
-      sdkContent.push({ type: "text", text: dispatch.leadingText });
-    }
-  } else if (text.length > 0) {
-    sdkContent.push({ type: "text", text });
+  if (dispatch?.leadingText !== undefined) {
+    sdkContent.push({ type: "text", text: dispatch.leadingText });
   }
 
   for (const attachment of input.attachments ?? []) {
@@ -1440,10 +1369,15 @@ const buildUserMessageEffect = Effect.fn("buildUserMessageEffect")(function* (
     );
   }
 
-  // Images go before the command block: a text block after them still
-  // expands, a command block followed by an image does not.
+  // The final text block goes last on purpose. The Claude CLI only reads a
+  // streamed user message as a slash-command invocation when the last content
+  // block is text; image blocks ahead of it ride along as preceding input.
+  // Leading with the text made every image-carrying turn fall back to a plain
+  // prompt, so a hand-typed `/skill args` reached the agent unexpanded.
   if (dispatch) {
     sdkContent.push({ type: "text", text: dispatch.commandText });
+  } else if (text.length > 0) {
+    sdkContent.push({ type: "text", text });
   }
 
   return buildUserMessage({ sdkContent });
@@ -1855,17 +1789,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       return;
     }
 
-    // Skip per-token content_block_delta stream events: JSON-encoding one native
-    // record per token on the stream fiber is pure overhead. We keep the block
-    // start/stop stream events and all non-stream messages (assistant, result,
-    // etc.) so the native NDJSON log still reconstructs message boundaries.
-    if (
-      message.type === "stream_event" &&
-      sdkMessageType(message.event) === "content_block_delta"
-    ) {
-      return;
-    }
-
     const observedAt = yield* nowIso;
     const itemId = sdkNativeItemId(message);
 
@@ -1941,7 +1864,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     options?: {
       readonly fallbackText?: string;
       readonly streamClosed?: boolean;
-      readonly origin?: SubagentOrigin;
     },
   ) {
     const turnState = context.turnState;
@@ -1949,8 +1871,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       return undefined;
     }
 
-    const key = blockKey(blockIndex, options?.origin);
-    const existing = turnState.assistantTextBlocks.get(key);
+    const existing = turnState.assistantTextBlocks.get(blockIndex);
     if (existing && !existing.completionEmitted) {
       if (existing.fallbackText.length === 0 && options?.fallbackText) {
         existing.fallbackText = options.fallbackText;
@@ -1964,14 +1885,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     const block: AssistantTextBlockState = {
       itemId: yield* randomUUIDv4,
       blockIndex,
-      blockKey: key,
       emittedTextDelta: false,
       fallbackText: options?.fallbackText ?? "",
       streamClosed: options?.streamClosed ?? false,
       completionEmitted: false,
-      ...(options?.origin ? { origin: options.origin } : {}),
     };
-    turnState.assistantTextBlocks.set(key, block);
+    turnState.assistantTextBlocks.set(blockIndex, block);
     turnState.assistantTextBlockOrder.push(block);
     return { blockIndex, block };
   });
@@ -2038,8 +1957,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     }
 
     block.completionEmitted = true;
-    if (turnState.assistantTextBlocks.get(block.blockKey) === block) {
-      turnState.assistantTextBlocks.delete(block.blockKey);
+    if (turnState.assistantTextBlocks.get(block.blockIndex) === block) {
+      turnState.assistantTextBlocks.delete(block.blockIndex);
     }
 
     const stamp = yield* makeEventStamp();
@@ -2334,8 +2253,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     errorMessage?: string,
     result?: SDKResultMessage,
   ) {
-    context.interruptRequested = false;
-
     const resultContextWindow = maxClaudeContextWindowFromModelUsage(result?.modelUsage);
     if (resultContextWindow !== undefined) {
       context.lastKnownContextWindow = resultContextWindow;
@@ -2533,7 +2450,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     }
 
     const { event } = message;
-    const origin = subagentOriginOf(message);
 
     // Subagent-owned stream traffic (parent_tool_use_id set) must not write
     // into the parent transcript: with forwardSubagentText off the SDK still
@@ -2562,9 +2478,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     }
 
     if (event.type === "message_delta") {
-      // Subagent usage deltas describe the subagent's own context window, not
-      // the main thread's — folding them in would corrupt the context meter.
-      if (origin) {
+      if (message.parent_tool_use_id !== null && message.parent_tool_use_id !== undefined) {
         return;
       }
 
@@ -2595,15 +2509,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           return;
         }
         const streamKind = streamKindFromDeltaType(event.delta.type);
-        const deltaBlockKey = blockKey(event.index, origin);
         const assistantBlockEntry =
           event.delta.type === "text_delta"
-            ? yield* ensureAssistantTextBlock(context, event.index, origin ? { origin } : {})
-            : context.turnState.assistantTextBlocks.get(deltaBlockKey)
+            ? yield* ensureAssistantTextBlock(context, event.index)
+            : context.turnState.assistantTextBlocks.get(event.index)
               ? {
                   blockIndex: event.index,
                   block: context.turnState.assistantTextBlocks.get(
-                    deltaBlockKey,
+                    event.index,
                   ) as AssistantTextBlockState,
                 }
               : undefined;
@@ -2623,7 +2536,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 itemId: asRuntimeItemId(assistantBlockEntry.block.itemId),
               }
             : {}),
-          ...subagentEventFields(origin),
           payload: {
             streamKind,
             delta: deltaText,
@@ -2639,8 +2551,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       }
 
       if (event.delta.type === "input_json_delta") {
-        const toolBlockKey = blockKey(event.index, origin);
-        const tool = context.inFlightTools.get(toolBlockKey);
+        const tool = context.inFlightTools.get(event.index);
         if (!tool || typeof event.delta.partial_json !== "string") {
           return;
         }
@@ -2664,7 +2575,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           parsedInput && Object.keys(parsedInput).length > 0
             ? toolInputFingerprint(parsedInput)
             : undefined;
-        context.inFlightTools.set(toolBlockKey, nextTool);
+        context.inFlightTools.set(event.index, nextTool);
 
         if (
           !parsedInput ||
@@ -2678,7 +2589,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           ...nextTool,
           lastEmittedInputFingerprint: nextFingerprint,
         };
-        context.inFlightTools.set(toolBlockKey, nextTool);
+        context.inFlightTools.set(event.index, nextTool);
 
         const stamp = yield* makeEventStamp();
         yield* offerRuntimeEvent({
@@ -2747,7 +2658,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       if (block.type === "text") {
         yield* ensureAssistantTextBlock(context, index, {
           fallbackText: extractContentBlockText(block),
-          ...(origin ? { origin } : {}),
         });
         return;
       }
@@ -2787,11 +2697,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         input: toolInput,
         partialInputJson: "",
         ...(inputFingerprint ? { lastEmittedInputFingerprint: inputFingerprint } : {}),
-        ...(origin ? { origin } : {}),
         ...(owningAgentId ? { agentId: owningAgentId } : {}),
         ...(parentToolUseId ? { parentToolUseId } : {}),
       };
-      context.inFlightTools.set(blockKey(index, origin), tool);
+      context.inFlightTools.set(index, tool);
 
       const stamp = yield* makeEventStamp();
       yield* offerRuntimeEvent({
@@ -2802,7 +2711,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         threadId: context.session.threadId,
         ...(context.turnState ? { turnId: asCanonicalTurnId(context.turnState.turnId) } : {}),
         itemId: asRuntimeItemId(tool.itemId),
-        ...subagentEventFields(origin),
         payload: {
           itemType: tool.itemType,
           status: "inProgress",
@@ -2829,8 +2737,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 
     if (event.type === "content_block_stop") {
       const { index } = event;
-      const stopBlockKey = blockKey(index, origin);
-      const assistantBlock = context.turnState?.assistantTextBlocks.get(stopBlockKey);
+      const assistantBlock = context.turnState?.assistantTextBlocks.get(index);
       if (assistantBlock) {
         assistantBlock.streamClosed = true;
         yield* completeAssistantTextBlock(context, assistantBlock, {
@@ -2839,7 +2746,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         });
         return;
       }
-      const tool = context.inFlightTools.get(stopBlockKey);
+      const tool = context.inFlightTools.get(index);
       if (!tool) {
         return;
       }
@@ -2854,11 +2761,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       return;
     }
 
-    const messageOrigin = subagentOriginOf(message);
-
-    // Subagent transcripts are rendered under their parent tool call, so they
-    // must not be folded into the main thread's item history.
-    if (context.turnState && !messageOrigin) {
+    if (context.turnState) {
       context.turnState.items.push(message.message);
     }
 
@@ -2871,9 +2774,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       }
 
       const [index, tool] = toolEntry;
-      // Prefer the tool's own origin: it is the authority on which agent issued
-      // the call, regardless of which message carried the result back.
-      const origin = tool.origin ?? messageOrigin;
       const itemStatus = toolResult.isError ? "failed" : "completed";
       const toolUseResult = readClaudeToolUseResult(message);
       const toolData = {
@@ -2891,7 +2791,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         threadId: context.session.threadId,
         ...(context.turnState ? { turnId: asCanonicalTurnId(context.turnState.turnId) } : {}),
         itemId: asRuntimeItemId(tool.itemId),
-        ...subagentEventFields(origin),
         payload: {
           itemType: tool.itemType,
           status: toolResult.isError ? "failed" : "inProgress",
@@ -2922,7 +2821,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           threadId: context.session.threadId,
           turnId: context.turnState.turnId,
           itemId: asRuntimeItemId(tool.itemId),
-          ...subagentEventFields(origin),
           payload: {
             streamKind,
             delta: toolResult.text,
@@ -2947,7 +2845,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         threadId: context.session.threadId,
         ...(context.turnState ? { turnId: asCanonicalTurnId(context.turnState.turnId) } : {}),
         itemId: asRuntimeItemId(tool.itemId),
-        ...subagentEventFields(origin),
         payload: {
           itemType: tool.itemType,
           status: itemStatus,
@@ -3058,9 +2955,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     }
 
     // Auto-start a synthetic turn for assistant messages that arrive without
-    // an active turn (e.g., background agent responses between user prompts).
-    // Subagent-owned assistants early-return above (parent_tool_use_id set), so
-    // remaining traffic is parent-scoped; a missing turn here is a gap we fill.
+    // an active turn (e.g., background agent/subagent responses between user prompts).
     if (!context.turnState) {
       const turnId = TurnId.make(yield* randomUUIDv4);
       const startedAt = yield* nowIso;
@@ -3103,8 +2998,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       });
     }
 
-    // Parent ExitPlanMode proposes a plan to the user. Subagent ExitPlanMode is
-    // filtered by the parent_tool_use_id early-return above.
     const content = message.message?.content;
     if (Array.isArray(content)) {
       for (const block of content) {
@@ -3161,9 +3054,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       return;
     }
 
-    // Prefer the explicit interrupt flag over result heuristics — cancel mid
-    // tool_use often yields opaque diagnostics rather than a clean abort error.
-    const status = context.interruptRequested ? "interrupted" : turnStatusFromResult(message);
+    const status = turnStatusFromResult(message);
     const errorMessage = resultUserFacingError(message);
 
     if (status === "failed") {
@@ -3815,12 +3706,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         const failures = exit.cause.reasons.flatMap((reason) =>
           Cause.isFailReason(reason) ? [reason.error] : [],
         );
-        // Prefer typed Fail.detail; fall back to pretty/defect text so a Die
-        // (e.g. ReferenceError) is not reported as an opaque stream failure.
-        const message =
-          failures[0]?.detail ??
-          normalizeClaudeStreamMessages(exit.cause)[0] ??
-          "Claude runtime stream failed.";
+        const message = failures[0]?.detail ?? "Claude runtime stream failed.";
         yield* emitRuntimeError(context, message, {
           failureCount: failures.length,
           failureTags: failures.map((failure) => failure._tag),
@@ -3899,10 +3785,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     context.pendingApprovals.clear();
 
     // Same reason as the approvals above: a request nobody can answer any more
-    // must not stay open, or the thread can never be settled. `cancel` unparks
-    // the fiber awaiting the answers Deferred and removes the map entry, so an
-    // SDK that fails to abort the canUseTool callback on close cannot leak it.
-    // Snapshot the entries first because cancelling mutates the map.
+    // must not stay open, or the thread can never be settled.
     for (const pending of [...context.pendingUserInputs.values()]) {
       yield* pending.cancel;
     }
@@ -4017,7 +3900,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 
       const pendingApprovals = new Map<ApprovalRequestId, PendingApproval>();
       const pendingUserInputs = new Map<ApprovalRequestId, PendingUserInput>();
-      const inFlightTools = new Map<string, ToolInFlight>();
+      const inFlightTools = new Map<number, ToolInFlight>();
       const claudeTasks = new Map<string, ClaudeTaskState>();
       const taskAgents = new Map<string, ClaudeTaskAgentState>();
       const pendingTaskModels = new Map<string, string>();
@@ -4491,11 +4374,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         ...(existingResumeSessionId ? { resume: existingResumeSessionId } : {}),
         ...(newSessionId ? { sessionId: newSessionId } : {}),
         includePartialMessages: true,
-        // Forward subagent text/thinking (not just their tool blocks) so the UI
-        // can render a nested transcript per subagent, and ask the SDK for
-        // periodic progress summaries to show while one is still running.
-        forwardSubagentText: true,
-        agentProgressSummaries: true,
         canUseTool,
         onUserDialog,
         supportedDialogKinds: ["resume_return"],
@@ -4602,7 +4480,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         lastAssistantUuid: resumeState?.resumeSessionAt,
         lastThreadStartedId: undefined,
         stopped: false,
-        interruptRequested: false,
       };
       yield* Ref.set(contextRef, context);
       sessions.set(threadId, context);
@@ -4758,9 +4635,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 
       const updatedAt = yield* nowIso;
       context.turnState = turnState;
-      // Clear any stale interrupt intent so a failed interrupt on a prior turn
-      // does not misclassify this fresh turn's first result as interrupted.
-      context.interruptRequested = false;
       context.session = {
         ...context.session,
         status: "running",

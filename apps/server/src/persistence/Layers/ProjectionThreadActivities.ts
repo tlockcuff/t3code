@@ -112,7 +112,6 @@ const makeProjectionThreadActivityRepository = Effect.gen(function* () {
       `,
   });
 
-  // Also returns task.* rows: `hasRunningSubagents` derives from the same fetch.
   const listUserInputLifecycleActivityRows = SqlSchema.findAll({
     Request: ListProjectionThreadActivitiesInput,
     Result: ProjectionThreadActivityDbRowSchema,
@@ -133,10 +132,7 @@ const makeProjectionThreadActivityRepository = Effect.gen(function* () {
           AND kind IN (
             'user-input.requested',
             'user-input.resolved',
-            'provider.user-input.respond.failed',
-            'task.started',
-            'task.progress',
-            'task.completed'
+            'provider.user-input.respond.failed'
           )
         ORDER BY
           CASE WHEN sequence IS NULL THEN 0 ELSE 1 END ASC,

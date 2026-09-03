@@ -7,6 +7,7 @@ import {
   extractCommandOutputText,
   isWorktreeSetupActivity,
 } from "@t3tools/client-runtime/work-log/presentation";
+import { extractToolActivityPresentation } from "@t3tools/client-runtime/work-log/tool-presentation";
 import {
   ApprovalRequestId,
   isToolLifecycleItemType,
@@ -60,6 +61,12 @@ export const PROVIDER_OPTIONS: Array<{
     available: true,
     pickerSidebarBadge: "new",
   },
+  {
+    value: ProviderDriverKind.make("antigravity"),
+    label: "Antigravity",
+    available: true,
+    pickerSidebarBadge: "new",
+  },
 ];
 
 export type WorkLogToolLifecycleStatus =
@@ -83,6 +90,9 @@ export interface WorkLogEntry {
   changedFiles?: ReadonlyArray<string>;
   tone: "thinking" | "tool" | "info" | "error";
   toolTitle?: string;
+  toolSurface?: import("@t3tools/contracts").ToolActivitySurface;
+  toolIcon?: import("@t3tools/contracts").ToolActivityIcon;
+  toolSource?: import("@t3tools/contracts").ToolActivitySource;
   toolData?: unknown;
   itemType?: ToolLifecycleItemType;
   requestKind?: PendingApproval["requestKind"];
@@ -150,32 +160,6 @@ export interface ActivePlanState {
     step: string;
     status: "pending" | "inProgress" | "completed";
   }>;
-}
-
-export type SubagentStatus = "running" | "completed" | "failed" | "stopped";
-
-export interface SubagentTokenUsage {
-  totalTokens?: number;
-  toolUses?: number;
-  durationMs?: number;
-}
-
-export interface SubagentState {
-  taskId: string;
-  turnId: TurnId | null;
-  /** Subagent type (e.g. `code-reviewer`) when the provider reports one. */
-  subagentType?: string;
-  /** Workflow name when this task belongs to a workflow run. */
-  workflowName?: string;
-  description: string;
-  status: SubagentStatus;
-  startedAt: string;
-  updatedAt: string;
-  /** Latest AI-generated progress summary, when the provider emits them. */
-  summary?: string;
-  /** Most recent tool the subagent invoked. */
-  lastToolName?: string;
-  usage?: SubagentTokenUsage;
 }
 
 export interface LatestProposedPlanState {
@@ -544,6 +528,7 @@ function parseUserInputQuestions(
           return {
             label: optionRecord.label,
             description: optionRecord.description,
+            ...(typeof optionRecord.value === "string" ? { value: optionRecord.value } : {}),
           };
         })
         .filter((option): option is UserInputQuestion["options"][number] => option !== null);
@@ -556,6 +541,9 @@ function parseUserInputQuestions(
         question: question.question,
         options,
         multiSelect: question.multiSelect === true,
+        ...(typeof question.allowCustomAnswer === "boolean"
+          ? { allowCustomAnswer: question.allowCustomAnswer }
+          : {}),
       };
     })
     .filter((question): question is UserInputQuestion => question !== null);
@@ -650,97 +638,6 @@ function planStateFromActivity(activity: OrchestrationThreadActivity): ActivePla
       : {}),
     steps,
   };
-}
-
-function extractSubagentUsage(value: unknown): SubagentTokenUsage | undefined {
-  const record = asRecord(value);
-  if (!record) {
-    return undefined;
-  }
-  const usage: SubagentTokenUsage = {};
-  if (typeof record.totalTokens === "number") {
-    usage.totalTokens = record.totalTokens;
-  } else if (typeof record.total_tokens === "number") {
-    usage.totalTokens = record.total_tokens;
-  }
-  if (typeof record.toolUses === "number") {
-    usage.toolUses = record.toolUses;
-  } else if (typeof record.tool_uses === "number") {
-    usage.toolUses = record.tool_uses;
-  }
-  if (typeof record.durationMs === "number") {
-    usage.durationMs = record.durationMs;
-  } else if (typeof record.duration_ms === "number") {
-    usage.durationMs = record.duration_ms;
-  }
-  return Object.keys(usage).length > 0 ? usage : undefined;
-}
-
-function toSubagentStatus(value: unknown): SubagentStatus {
-  return value === "failed" || value === "stopped" ? value : "completed";
-}
-
-/**
- * Folds `task.started` / `task.progress` / `task.completed` activities into one
- * row per subagent task. Providers that do not report subagent tasks simply
- * yield an empty list.
- */
-export function deriveSubagentStates(
-  activities: ReadonlyArray<OrchestrationThreadActivity>,
-): SubagentState[] {
-  const byTaskId = new Map<string, SubagentState>();
-
-  for (const activity of [...activities].toSorted(compareActivitiesByOrder)) {
-    if (
-      activity.kind !== "task.started" &&
-      activity.kind !== "task.progress" &&
-      activity.kind !== "task.completed"
-    ) {
-      continue;
-    }
-    const payload = asRecord(activity.payload);
-    const taskId = asTrimmedString(payload?.taskId);
-    if (!taskId) {
-      continue;
-    }
-
-    const existing = byTaskId.get(taskId);
-    const description =
-      asTrimmedString(payload?.description) ??
-      asTrimmedString(payload?.detail) ??
-      existing?.description ??
-      "Subagent task";
-    const subagentType = asTrimmedString(payload?.subagentType) ?? existing?.subagentType;
-    const workflowName = asTrimmedString(payload?.workflowName) ?? existing?.workflowName;
-    const summary = asTrimmedString(payload?.summary) ?? existing?.summary;
-    const lastToolName = asTrimmedString(payload?.lastToolName) ?? existing?.lastToolName;
-    const usage = extractSubagentUsage(payload?.usage) ?? existing?.usage;
-
-    byTaskId.set(taskId, {
-      taskId,
-      turnId: activity.turnId,
-      description,
-      status: activity.kind === "task.completed" ? toSubagentStatus(payload?.status) : "running",
-      startedAt: existing?.startedAt ?? activity.createdAt,
-      updatedAt: activity.createdAt,
-      ...(subagentType ? { subagentType } : {}),
-      ...(workflowName ? { workflowName } : {}),
-      ...(summary ? { summary } : {}),
-      ...(lastToolName ? { lastToolName } : {}),
-      ...(usage ? { usage } : {}),
-    });
-  }
-
-  // Running tasks first, then most-recently-updated.
-  return [...byTaskId.values()].toSorted((left, right) => {
-    const leftRunning = left.status === "running" ? 0 : 1;
-    const rightRunning = right.status === "running" ? 0 : 1;
-    return (
-      leftRunning - rightRunning ||
-      left.startedAt.localeCompare(right.startedAt) ||
-      left.taskId.localeCompare(right.taskId)
-    );
-  });
 }
 
 function addPlanStepDurations(
@@ -952,13 +849,6 @@ export function deriveWorkLogEntries(
   return collapseDerivedWorkLogEntries(entries);
 }
 
-/** @deprecated Prefer {@link deriveWorkLogEntries}; kept for fork call sites. */
-export function deriveAllWorkLogEntries(
-  activities: ReadonlyArray<OrchestrationThreadActivity>,
-): WorkLogEntry[] {
-  return deriveWorkLogEntries(activities);
-}
-
 /** Adapters forward unknown wire-only SDK messages (background_tasks_changed,
  *  commands_changed, ...) as runtime warnings. The suffix comes from
  *  describeUnknownSdkMessage in the Claude adapter; a row with no displayable
@@ -1013,6 +903,7 @@ function toDerivedWorkLogEntry(activity: OrchestrationThreadActivity): DerivedWo
   const commandPreview = extractToolCommand(payload);
   const changedFiles = extractChangedFiles(payload);
   const title = extractToolTitle(payload);
+  const toolPresentation = extractToolActivityPresentation(payload);
   const isTaskActivity =
     activity.kind === "task.started" ||
     activity.kind === "task.progress" ||
@@ -1071,6 +962,15 @@ function toDerivedWorkLogEntry(activity: OrchestrationThreadActivity): DerivedWo
   }
   if (title) {
     entry.toolTitle = title;
+  }
+  if (toolPresentation.toolSurface) {
+    entry.toolSurface = toolPresentation.toolSurface;
+  }
+  if (toolPresentation.toolIcon) {
+    entry.toolIcon = toolPresentation.toolIcon;
+  }
+  if (toolPresentation.toolSource) {
+    entry.toolSource = toolPresentation.toolSource;
   }
   if (itemType === "mcp_tool_call") {
     const data = asRecord(payload?.data);
@@ -1294,6 +1194,9 @@ function mergeDerivedWorkLogEntries(
   const command = next.command ?? previous.command;
   const rawCommand = next.rawCommand ?? previous.rawCommand;
   const toolTitle = next.toolTitle ?? previous.toolTitle;
+  const toolSurface = next.toolSurface ?? previous.toolSurface;
+  const toolIcon = next.toolIcon ?? previous.toolIcon;
+  const toolSource = next.toolSource ?? previous.toolSource;
   const itemType = next.itemType ?? previous.itemType;
   const requestKind = next.requestKind ?? previous.requestKind;
   const collapseKey = next[workLogCollapseKey] ?? previous[workLogCollapseKey];
@@ -1309,6 +1212,9 @@ function mergeDerivedWorkLogEntries(
     ...(rawCommand ? { rawCommand } : {}),
     ...(changedFiles.length > 0 ? { changedFiles } : {}),
     ...(toolTitle ? { toolTitle } : {}),
+    ...(toolSurface ? { toolSurface } : {}),
+    ...(toolIcon ? { toolIcon } : {}),
+    ...(toolSource ? { toolSource } : {}),
     ...(itemType ? { itemType } : {}),
     ...(requestKind ? { requestKind } : {}),
     ...(collapseKey ? { [workLogCollapseKey]: collapseKey } : {}),
@@ -1576,12 +1482,9 @@ function extractToolTitle(payload: Record<string, unknown> | null): string | nul
 }
 
 function extractToolCallId(payload: Record<string, unknown> | null): string | null {
-  // Top level is the canonical location; ACP adapters nest it under `data`.
   const data = asRecord(payload?.data);
   return asTrimmedString(payload?.toolCallId) ?? asTrimmedString(data?.toolCallId);
 }
-
-/** Set only for tool calls made inside a subagent. */
 
 function normalizeInlinePreview(value: string): string {
   return value.replace(/\s+/g, " ").trim();

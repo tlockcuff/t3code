@@ -44,36 +44,21 @@ import Migration0029 from "./Migrations/029_ProjectionThreadDetailOrderingIndexe
 import Migration0030 from "./Migrations/030_ProjectionThreadShellArchiveIndexes.ts";
 import Migration0031 from "./Migrations/031_AuthAuthorizationScopes.ts";
 import Migration0032 from "./Migrations/032_AuthPairingProofKeyThumbprint.ts";
-// Local fork migrations (IDs stable for existing fork databases).
-import Migration0033 from "./Migrations/033_ProjectionContextUsageIndex.ts";
-import Migration0034 from "./Migrations/034_UsageLedger.ts";
-import Migration0035 from "./Migrations/035_PushDevices.ts";
-import Migration0036 from "./Migrations/036_ProjectionThreadHasRunningSubagents.ts";
-import Migration0037 from "./Migrations/037_ProjectionEpoch.ts";
-// Upstream settled/snoozed renumbered after local-only migrations; files keep 038/039 names.
-import Migration0038 from "./Migrations/038_ProjectionThreadsSettled.ts";
-import Migration0039 from "./Migrations/039_ProjectionThreadsSnoozed.ts";
-import Migration0040 from "./Migrations/040_ProjectionProjectsSpace.ts";
-// Upstream title regeneration (was 035 on main) appended as 041 for this fork.
-import Migration0041 from "./Migrations/035_ProjectionThreadTitleRegeneration.ts";
-// Upstream thread pinning (was 036 on main) appended as 042 for this fork.
-import Migration0042 from "./Migrations/036_ProjectionThreadsPinned.ts";
-// Upstream keyset index (was 037 on main) appended as 043 for this fork.
-import Migration0043 from "./Migrations/037_ProjectionTurnsKeysetIndex.ts";
-// Upstream pin order key (was 038 on main) appended as 044 for this fork.
-import Migration0044 from "./Migrations/038_ProjectionThreadsPinOrderKey.ts";
-// Upstream default thread env mode (was 039 on main) appended as 045 for this fork.
-import Migration0045 from "./Migrations/039_ProjectionProjectsDefaultThreadEnvMode.ts";
-// Upstream project favicon path (was 040 on main) appended as 046 for this fork.
-import Migration0046 from "./Migrations/040_ProjectionProjectFaviconPath.ts";
-// Upstream auth session client connection (was 041 on main) appended as 047 for this fork.
-import Migration0047 from "./Migrations/041_AuthSessionClientConnection.ts";
-// Upstream thread linked pull request (was 042 on main) appended as 048 for this fork.
-import Migration0048 from "./Migrations/042_ProjectionThreadLinkedPullRequest.ts";
-// Upstream unsettled-at (was 043 on main) appended as 049 for this fork.
-import Migration0049 from "./Migrations/043_ProjectionThreadsUnsettledAt.ts";
-// Upstream clear automatic project model defaults (was 044 on main) appended as 050 for this fork.
-import Migration0050 from "./Migrations/044_ClearAutomaticProjectModelDefaults.ts";
+import Migration0033 from "./Migrations/033_ProjectionThreadsSettled.ts";
+import Migration0034 from "./Migrations/034_ProjectionThreadsSnoozed.ts";
+import Migration0035 from "./Migrations/035_ProjectionThreadTitleRegeneration.ts";
+import Migration0036 from "./Migrations/036_ProjectionThreadsPinned.ts";
+import Migration0037 from "./Migrations/037_ProjectionTurnsKeysetIndex.ts";
+import Migration0038 from "./Migrations/038_ProjectionThreadsPinOrderKey.ts";
+import Migration0039 from "./Migrations/039_ProjectionProjectsDefaultThreadEnvMode.ts";
+import Migration0040 from "./Migrations/040_ProjectionProjectFaviconPath.ts";
+import Migration0041 from "./Migrations/041_AuthSessionClientConnection.ts";
+import Migration0042 from "./Migrations/042_ProjectionThreadLinkedPullRequest.ts";
+import Migration0043 from "./Migrations/043_ProjectionThreadsUnsettledAt.ts";
+import Migration0044 from "./Migrations/044_ClearAutomaticProjectModelDefaults.ts";
+import Migration0045 from "./Migrations/045_ProjectionProjectsAutoPull.ts";
+import Migration0046 from "./Migrations/046_RepairAutomaticSettlementTimestamps.ts";
+import Migration0047 from "./Migrations/047_ProjectionProjectIcon.ts";
 
 /**
  * Migration loader with all migrations defined inline.
@@ -118,24 +103,21 @@ export const migrationEntries = [
   [30, "ProjectionThreadShellArchiveIndexes", Migration0030],
   [31, "AuthAuthorizationScopes", Migration0031],
   [32, "AuthPairingProofKeyThumbprint", Migration0032],
-  [33, "ProjectionContextUsageIndex", Migration0033],
-  [34, "UsageLedger", Migration0034],
-  [35, "PushDevices", Migration0035],
-  [36, "ProjectionThreadHasRunningSubagents", Migration0036],
-  [37, "ProjectionEpoch", Migration0037],
-  [38, "ProjectionThreadsSettled", Migration0038],
-  [39, "ProjectionThreadsSnoozed", Migration0039],
-  [40, "ProjectionProjectsSpace", Migration0040],
-  [41, "ProjectionThreadTitleRegeneration", Migration0041],
-  [42, "ProjectionThreadsPinned", Migration0042],
-  [43, "ProjectionTurnsKeysetIndex", Migration0043],
-  [44, "ProjectionThreadsPinOrderKey", Migration0044],
-  [45, "ProjectionProjectsDefaultThreadEnvMode", Migration0045],
-  [46, "ProjectionProjectFaviconPath", Migration0046],
-  [47, "AuthSessionClientConnection", Migration0047],
-  [48, "ProjectionThreadLinkedPullRequest", Migration0048],
-  [49, "ProjectionThreadsUnsettledAt", Migration0049],
-  [50, "ClearAutomaticProjectModelDefaults", Migration0050],
+  [33, "ProjectionThreadsSettled", Migration0033],
+  [34, "ProjectionThreadsSnoozed", Migration0034],
+  [35, "ProjectionThreadTitleRegeneration", Migration0035],
+  [36, "ProjectionThreadsPinned", Migration0036],
+  [37, "ProjectionTurnsKeysetIndex", Migration0037],
+  [38, "ProjectionThreadsPinOrderKey", Migration0038],
+  [39, "ProjectionProjectsDefaultThreadEnvMode", Migration0039],
+  [40, "ProjectionProjectFaviconPath", Migration0040],
+  [41, "AuthSessionClientConnection", Migration0041],
+  [42, "ProjectionThreadLinkedPullRequest", Migration0042],
+  [43, "ProjectionThreadsUnsettledAt", Migration0043],
+  [44, "ClearAutomaticProjectModelDefaults", Migration0044],
+  [45, "ProjectionProjectsAutoPull", Migration0045],
+  [46, "RepairAutomaticSettlementTimestamps", Migration0046],
+  [47, "ProjectionProjectIcon", Migration0047],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

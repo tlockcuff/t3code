@@ -55,34 +55,6 @@ describe("ClientSettings word wrap", () => {
     expect(decodeClientSettings({}).wordWrap).toBe(true);
   });
 
-  it("defaults sidebar usage drivers to all supported providers", () => {
-    expect(decodeClientSettings({}).sidebarUsageDrivers).toEqual([
-      "claudeAgent",
-      "codex",
-      "cursor",
-      "grok",
-    ]);
-  });
-
-  it("decodes a custom sidebar usage driver allowlist", () => {
-    const decoded = decodeClientSettings({
-      sidebarUsageDrivers: ["claudeAgent", "codex"],
-    });
-    expect(decoded.sidebarUsageDrivers).toEqual(["claudeAgent", "codex"]);
-  });
-
-  it("defaults sidebar usage display mode to used", () => {
-    expect(decodeClientSettings({}).sidebarUsageDisplayMode).toBe("used");
-  });
-
-  it("decodes a custom sidebar usage display mode", () => {
-    expect(
-      decodeClientSettings({
-        sidebarUsageDisplayMode: "remaining",
-      }).sidebarUsageDisplayMode,
-    ).toBe("remaining");
-  });
-
   it("ignores obsolete wrapping preferences", () => {
     const decoded = decodeClientSettings({
       chatWordWrap: false,
@@ -95,26 +67,12 @@ describe("ClientSettings word wrap", () => {
   });
 });
 
-describe("ClientSettings read aloud", () => {
-  it("defaults to the engine voice at normal speed", () => {
-    expect(decodeClientSettings({}).ttsVoiceUri).toBe("");
-    expect(decodeClientSettings({}).ttsRate).toBe(1);
-  });
-
-  it.each([0.49, 2.01, Number.NaN])("rejects an invalid TTS rate: %s", (value) => {
-    expect(() => decodeClientSettings({ ttsRate: value })).toThrow();
-    expect(() => decodeClientSettingsPatch({ ttsRate: value })).toThrow();
-  });
-
-  it.each([0.5, 1, 1.5, 2])("accepts a TTS rate in range: %s", (value) => {
-    expect(decodeClientSettings({ ttsRate: value }).ttsRate).toBe(value);
-    expect(decodeClientSettingsPatch({ ttsRate: value }).ttsRate).toBe(value);
-  });
-
-  it("accepts a persisted local voice identifier", () => {
-    expect(
-      decodeClientSettings({ ttsVoiceUri: "com.apple.voice.compact.en-US.Samantha" }).ttsVoiceUri,
-    ).toBe("com.apple.voice.compact.en-US.Samantha");
+describe("ClientSettings proactive panels", () => {
+  it("is opt-in and accepts client-local updates", () => {
+    expect(decodeClientSettings({}).proactivePanelsEnabled).toBe(false);
+    expect(decodeClientSettingsPatch({ proactivePanelsEnabled: true }).proactivePanelsEnabled).toBe(
+      true,
+    );
   });
 });
 
@@ -192,6 +150,22 @@ describe("ClientSettings appearance contrast", () => {
   it.each([50, 100, 150, 200])("accepts an appearance contrast in range: %s", (value) => {
     expect(decodeClientSettings({ appearanceContrast: value }).appearanceContrast).toBe(value);
     expect(decodeClientSettingsPatch({ appearanceContrast: value }).appearanceContrast).toBe(value);
+  });
+});
+
+describe("ClientSettings panel animations", () => {
+  it("defaults to instant changes", () => {
+    expect(decodeClientSettings({}).panelAnimationDurationMs).toBe(0);
+  });
+
+  it.each([0, 400])("accepts a panel animation duration: %s", (value) => {
+    expect(decodeClientSettingsPatch({ panelAnimationDurationMs: value })).toEqual({
+      panelAnimationDurationMs: value,
+    });
+  });
+
+  it.each([-1, 401, 150.5])("rejects an invalid panel animation duration: %s", (value) => {
+    expect(() => decodeClientSettingsPatch({ panelAnimationDurationMs: value })).toThrow();
   });
 });
 
@@ -529,5 +503,24 @@ describe("ServerSettingsPatch string normalization", () => {
     expect(encoded.addProjectBaseDirectory).toBe("~/Development");
     expect(encoded.providers?.codex?.binaryPath).toBe("/opt/homebrew/bin/codex");
     expect(encoded.providers?.codex?.launchArgs).toBe("--strict-config");
+  });
+});
+
+describe("ServerSettings environment icon", () => {
+  it("defaults to null", () => {
+    expect(decodeServerSettings({}).environmentIcon).toBeNull();
+  });
+
+  it("keeps a kind this build knows", () => {
+    expect(decodeServerSettings({ environmentIcon: "mac-mini" }).environmentIcon).toBe("mac-mini");
+  });
+
+  it("decodes a kind from a newer server as null instead of failing the snapshot", () => {
+    expect(decodeServerSettings({ environmentIcon: "toaster" }).environmentIcon).toBeNull();
+  });
+
+  it("round-trips through encode", () => {
+    const settings = decodeServerSettings({ environmentIcon: "laptop" });
+    expect(encodeServerSettings(settings).environmentIcon).toBe("laptop");
   });
 });

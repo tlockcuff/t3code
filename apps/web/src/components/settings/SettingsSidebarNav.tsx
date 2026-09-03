@@ -15,10 +15,8 @@ import {
   KeyboardIcon,
   Link2Icon,
   PaletteIcon,
-  PlugIcon,
   SearchIcon,
   Settings2Icon,
-  SparklesIcon,
   XIcon,
 } from "lucide-react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
@@ -46,9 +44,6 @@ import {
 } from "./settingsSearch";
 import { useAvailableSettingsSearchItems } from "./useAvailableSettingsSearchItems";
 
-/** Local fork paths that are not yet in the shared settings search catalog. */
-export type SettingsSectionPath = SettingsPath | "/settings/skills" | "/settings/mcp";
-
 const SETTINGS_SECTION_ICONS: Readonly<
   Record<SettingsPath, ComponentType<{ className?: string }>>
 > = {
@@ -64,47 +59,13 @@ const SETTINGS_SECTION_ICONS: Readonly<
 
 export const SETTINGS_NAV_ITEMS: ReadonlyArray<{
   label: string;
-  to: SettingsSectionPath;
+  to: SettingsPath;
   icon: ComponentType<{ className?: string }>;
-}> = [
-  {
-    label: SETTINGS_SECTION_LABELS["/settings/general"],
-    to: "/settings/general",
-    icon: Settings2Icon,
-  },
-  {
-    label: SETTINGS_SECTION_LABELS["/settings/appearance"],
-    to: "/settings/appearance",
-    icon: PaletteIcon,
-  },
-  {
-    label: SETTINGS_SECTION_LABELS["/settings/keybindings"],
-    to: "/settings/keybindings",
-    icon: KeyboardIcon,
-  },
-  {
-    label: SETTINGS_SECTION_LABELS["/settings/providers"],
-    to: "/settings/providers",
-    icon: BotIcon,
-  },
-  { label: "Skills", to: "/settings/skills", icon: SparklesIcon },
-  { label: "MCP", to: "/settings/mcp", icon: PlugIcon },
-  {
-    label: SETTINGS_SECTION_LABELS["/settings/source-control"],
-    to: "/settings/source-control",
-    icon: GitBranchIcon,
-  },
-  {
-    label: SETTINGS_SECTION_LABELS["/settings/connections"],
-    to: "/settings/connections",
-    icon: Link2Icon,
-  },
-  {
-    label: SETTINGS_SECTION_LABELS["/settings/archived"],
-    to: "/settings/archived",
-    icon: ArchiveIcon,
-  },
-];
+}> = (Object.keys(SETTINGS_SECTION_LABELS) as SettingsPath[]).map((to) => ({
+  to,
+  label: SETTINGS_SECTION_LABELS[to],
+  icon: SETTINGS_SECTION_ICONS[to],
+}));
 
 function SettingsSectionIcon({ to }: { to: SettingsPath }) {
   const Icon = SETTINGS_SECTION_ICONS[to];
@@ -168,7 +129,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   }, [isMobile, open, setOpen, setOpenMobile]);
 
   const handleSectionClick = useCallback(
-    (to: SettingsSectionPath) => {
+    (to: SettingsPath) => {
       if (isMobile) {
         setOpenMobile(false);
       }
