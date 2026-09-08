@@ -7,14 +7,13 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
 import type { PreparedConnection } from "../connection/model.ts";
-import { environmentEndpointUrl } from "../environment/endpoint.ts";
+import type { RemoteEnvironmentAuthorization } from "../authorization/service.ts";
 import type { ManagedRelayDpopSigner } from "../relay/managedRelay.ts";
 import {
-  executeEnvironmentHttpRequest,
-  makeEnvironmentHttpApiClient,
+  makeEnvironmentHttpApiUrlBuilder,
   type RemoteEnvironmentRequestError,
 } from "../rpc/http.ts";
-import { buildEnvironmentAuthHeaders, withEnvironmentCredentials } from "./environmentHttpAuth.ts";
+import { executeAuthenticatedEnvironmentHttpRequest } from "./environmentHttpAuth.ts";
 
 const DEFAULT_PUSH_REGISTRATION_TIMEOUT_MS = 8_000;
 
@@ -30,24 +29,17 @@ export const registerPushDeviceOverHttp = Effect.fn(
   readonly prepared: PreparedConnection;
   readonly payload: RelayDeviceRegistrationRequest;
   readonly signer: Option.Option<ManagedRelayDpopSigner["Service"]>;
+  readonly remoteAuthorization?: Option.Option<RemoteEnvironmentAuthorization["Service"]>;
   readonly timeoutMs?: number;
 }) {
-  const requestUrl = environmentEndpointUrl(input.prepared.httpBaseUrl, "/api/push/devices");
-  const client = yield* makeEnvironmentHttpApiClient(input.prepared.httpBaseUrl);
-  const headers = yield* buildEnvironmentAuthHeaders(
-    input.prepared.httpAuthorization,
-    "POST",
-    requestUrl,
-    input.signer,
-  );
-  return yield* executeEnvironmentHttpRequest(
-    requestUrl,
-    input.timeoutMs ?? DEFAULT_PUSH_REGISTRATION_TIMEOUT_MS,
-    withEnvironmentCredentials(
-      input.prepared.httpAuthorization,
+  return yield* executeAuthenticatedEnvironmentHttpRequest({
+    ...input,
+    method: "POST",
+    url: (httpBaseUrl) => makeEnvironmentHttpApiUrlBuilder(httpBaseUrl).push.registerDevice(),
+    timeoutMs: input.timeoutMs ?? DEFAULT_PUSH_REGISTRATION_TIMEOUT_MS,
+    request: ({ client, headers }) =>
       client.push.registerDevice({ payload: input.payload, headers }),
-    ),
-  );
+  });
 });
 
 export const unregisterPushDeviceOverHttp = Effect.fn(
@@ -56,27 +48,20 @@ export const unregisterPushDeviceOverHttp = Effect.fn(
   readonly prepared: PreparedConnection;
   readonly deviceId: string;
   readonly signer: Option.Option<ManagedRelayDpopSigner["Service"]>;
+  readonly remoteAuthorization?: Option.Option<RemoteEnvironmentAuthorization["Service"]>;
   readonly timeoutMs?: number;
 }) {
-  const requestUrl = environmentEndpointUrl(
-    input.prepared.httpBaseUrl,
-    `/api/push/devices/${input.deviceId}`,
-  );
-  const client = yield* makeEnvironmentHttpApiClient(input.prepared.httpBaseUrl);
-  const headers = yield* buildEnvironmentAuthHeaders(
-    input.prepared.httpAuthorization,
-    "DELETE",
-    requestUrl,
-    input.signer,
-  );
-  return yield* executeEnvironmentHttpRequest(
-    requestUrl,
-    input.timeoutMs ?? DEFAULT_PUSH_REGISTRATION_TIMEOUT_MS,
-    withEnvironmentCredentials(
-      input.prepared.httpAuthorization,
+  return yield* executeAuthenticatedEnvironmentHttpRequest({
+    ...input,
+    method: "DELETE",
+    url: (httpBaseUrl) =>
+      makeEnvironmentHttpApiUrlBuilder(httpBaseUrl).push.unregisterDevice({
+        params: { deviceId: input.deviceId },
+      }),
+    timeoutMs: input.timeoutMs ?? DEFAULT_PUSH_REGISTRATION_TIMEOUT_MS,
+    request: ({ client, headers }) =>
       client.push.unregisterDevice({ params: { deviceId: input.deviceId }, headers }),
-    ),
-  );
+  });
 });
 
 export type RegisterPushDeviceError = RemoteEnvironmentRequestError;

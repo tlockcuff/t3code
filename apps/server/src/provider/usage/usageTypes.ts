@@ -1,4 +1,4 @@
-import type { ServerProviderUsage, ServerProviderUsageWindow } from "@t3tools/contracts";
+import type { ServerProviderUsage, ServerProviderUsageWindowLegacy } from "@t3tools/contracts";
 
 export type UsageFetchResult = ServerProviderUsage;
 
@@ -17,7 +17,7 @@ export function usageWindow(input: {
   readonly usedPercent: number;
   readonly windowMinutes?: number | null;
   readonly resetsAt?: number | null;
-}): ServerProviderUsageWindow {
+}): ServerProviderUsageWindowLegacy {
   return {
     id: input.id,
     label: input.label,
@@ -28,7 +28,7 @@ export function usageWindow(input: {
 }
 
 export function usageOk(input: {
-  readonly windows: ReadonlyArray<ServerProviderUsageWindow>;
+  readonly windows: ReadonlyArray<ServerProviderUsageWindowLegacy>;
   readonly updatedAt: string;
   readonly planLabel?: string;
   readonly source?: string;

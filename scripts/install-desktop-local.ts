@@ -27,7 +27,7 @@ const RepoRoot = Effect.service(Path.Path).pipe(
   Effect.flatMap((path) => path.fromFileUrl(new URL("..", import.meta.url))),
 );
 
-export class DesktopInstallUnsupportedPlatformError extends Schema.TaggedErrorClass<DesktopInstallUnsupportedPlatformError>()(
+export class DesktopInstallUnsupportedPlatformError extends Schema.TaggedError<DesktopInstallUnsupportedPlatformError>()(
   "DesktopInstallUnsupportedPlatformError",
   {
     hostPlatform: Schema.String,
@@ -38,7 +38,7 @@ export class DesktopInstallUnsupportedPlatformError extends Schema.TaggedErrorCl
   }
 }
 
-export class DesktopInstallBuiltAppMissingError extends Schema.TaggedErrorClass<DesktopInstallBuiltAppMissingError>()(
+export class DesktopInstallBuiltAppMissingError extends Schema.TaggedError<DesktopInstallBuiltAppMissingError>()(
   "DesktopInstallBuiltAppMissingError",
   {
     expectedPath: Schema.String,
@@ -50,7 +50,7 @@ export class DesktopInstallBuiltAppMissingError extends Schema.TaggedErrorClass<
   }
 }
 
-export class DesktopInstallCommandFailedError extends Schema.TaggedErrorClass<DesktopInstallCommandFailedError>()(
+export class DesktopInstallCommandFailedError extends Schema.TaggedError<DesktopInstallCommandFailedError>()(
   "DesktopInstallCommandFailedError",
   {
     label: Schema.String,

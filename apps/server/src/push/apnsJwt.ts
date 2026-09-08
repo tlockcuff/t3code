@@ -14,7 +14,7 @@ import type { ApnsCredentials } from "./ApnsConfig.ts";
 // token is still reused via ApnsProviderTokens, which is what actually keeps
 // APNs from returning 429 TooManyProviderTokenUpdates.
 
-export class ApnsJwtEncodingError extends Schema.TaggedErrorClass<ApnsJwtEncodingError>()(
+export class ApnsJwtEncodingError extends Schema.TaggedError<ApnsJwtEncodingError>()(
   "ApnsJwtEncodingError",
   {
     component: Schema.Literals(["header", "payload"]),
@@ -29,7 +29,7 @@ export class ApnsJwtEncodingError extends Schema.TaggedErrorClass<ApnsJwtEncodin
   }
 }
 
-export class ApnsJwtSigningError extends Schema.TaggedErrorClass<ApnsJwtSigningError>()(
+export class ApnsJwtSigningError extends Schema.TaggedError<ApnsJwtSigningError>()(
   "ApnsJwtSigningError",
   {
     teamId: Schema.String,

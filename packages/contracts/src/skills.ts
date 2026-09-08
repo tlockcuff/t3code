@@ -84,7 +84,7 @@ export const SkillsDeleteOutput = Schema.Struct({
 });
 export type SkillsDeleteOutput = typeof SkillsDeleteOutput.Type;
 
-export class SkillsError extends Schema.TaggedErrorClass<SkillsError>()("SkillsError", {
+export class SkillsError extends Schema.TaggedError<SkillsError>()("SkillsError", {
   message: Schema.String,
 }) {}
 
@@ -178,6 +178,6 @@ export const McpMutationOutput = Schema.Struct({
 });
 export type McpMutationOutput = typeof McpMutationOutput.Type;
 
-export class McpConfigError extends Schema.TaggedErrorClass<McpConfigError>()("McpConfigError", {
+export class McpConfigError extends Schema.TaggedError<McpConfigError>()("McpConfigError", {
   message: Schema.String,
 }) {}
