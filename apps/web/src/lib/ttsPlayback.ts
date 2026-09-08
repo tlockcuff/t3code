@@ -138,12 +138,29 @@ let systemCharOffset = 0;
 let systemStartedAtMs = 0;
 let systemStartElapsedMs = 0;
 
-function getContext(): AudioContext | null {
+/**
+ * Kokoro emits 24 kHz PCM. An AudioContext left at the device rate (usually
+ * 48 kHz) is only required to resample by spec — WebKit does not, and plays the
+ * clip at the context rate instead: double speed, an octave high. Pin the
+ * context to the audio's own rate so no cross-rate playback can happen.
+ */
+const KOKORO_SAMPLE_RATE = 24_000;
+
+function getContext(sampleRate: number = KOKORO_SAMPLE_RATE): AudioContext | null {
   if (typeof AudioContext === "undefined") {
     return null;
   }
+  // A context cannot change rate after construction, so a clip at a different
+  // rate needs a fresh one. Only reachable if the engine's output rate changes.
+  // Nodes belong to the old context, so drop the schedule before closing it.
+  if (context && context.sampleRate !== sampleRate) {
+    const stale = context;
+    clearSchedule();
+    context = null;
+    void stale.close();
+  }
   if (!context) {
-    context = new AudioContext();
+    context = new AudioContext({ sampleRate });
   }
   return context;
 }
@@ -316,7 +333,7 @@ function finish(error: string | null = null): void {
 }
 
 function appendClip(samples: Float32Array, sampleRate: number): void {
-  const audioContext = getContext();
+  const audioContext = getContext(sampleRate);
   if (!audioContext) {
     return;
   }
