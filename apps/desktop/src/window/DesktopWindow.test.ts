@@ -30,6 +30,8 @@ vi.mock("electron", async (importOriginal) => ({
     getAllDisplays: vi.fn(() => [
       {
         bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+        // Real displays always report a work area; it excludes the menu bar.
+        workArea: { x: 0, y: 25, width: 1920, height: 1055 },
       },
     ]),
   },
@@ -571,6 +573,19 @@ describe("DesktopWindow", () => {
     );
     assert.deepEqual(
       DesktopWindow.resolveInitialMainWindowBounds(persistedBounds, [displays[0]!]),
+      DesktopAppSettings.DEFAULT_MAIN_WINDOW_SIZE,
+    );
+  });
+
+  it("rejects bounds that fit the display but not its work area", () => {
+    // Saved on a 5120x2160 ultrawide whose usable region starts below the menu
+    // bar. The window clears the raw display bounds but not the work area, so
+    // it would open under the menu bar and overflow the usable height.
+    const persistedBounds = { x: 0, y: 32, width: 2560, height: 2067 };
+    const workArea = { x: 0, y: 60, width: 5120, height: 2070 };
+
+    assert.deepEqual(
+      DesktopWindow.resolveInitialMainWindowBounds(persistedBounds, [workArea]),
       DesktopAppSettings.DEFAULT_MAIN_WINDOW_SIZE,
     );
   });

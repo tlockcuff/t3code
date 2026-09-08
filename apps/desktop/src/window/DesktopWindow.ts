@@ -143,15 +143,22 @@ function getInitialWindowBackgroundColor(shouldUseDarkColors: boolean): string {
 
 type DisplayBounds = Pick<Electron.Rectangle, "x" | "y" | "width" | "height">;
 
+/**
+ * Measured against the display's work area, not its full bounds: the menu bar
+ * and Dock are inside `bounds` but cannot be occupied. A window saved on a
+ * larger monitor can otherwise pass a `bounds` check while sitting under the
+ * menu bar and running past the usable height, which reads as "the app opened
+ * but there is no window".
+ */
 function windowFitsWithinDisplay(
   windowBounds: DesktopAppSettings.DesktopWindowBounds,
-  displayBounds: DisplayBounds,
+  workArea: DisplayBounds,
 ): boolean {
   return (
-    windowBounds.x >= displayBounds.x &&
-    windowBounds.y >= displayBounds.y &&
-    windowBounds.x + windowBounds.width <= displayBounds.x + displayBounds.width &&
-    windowBounds.y + windowBounds.height <= displayBounds.y + displayBounds.height
+    windowBounds.x >= workArea.x &&
+    windowBounds.y >= workArea.y &&
+    windowBounds.x + windowBounds.width <= workArea.x + workArea.width &&
+    windowBounds.y + windowBounds.height <= workArea.y + workArea.height
   );
 }
 
@@ -169,11 +176,11 @@ function windowBoundsEqual(
 
 export function resolveInitialMainWindowBounds(
   persistedBounds: DesktopAppSettings.DesktopWindowBounds | null,
-  displays: readonly DisplayBounds[],
+  displayWorkAreas: readonly DisplayBounds[],
 ): DesktopAppSettings.DesktopWindowBounds | typeof DesktopAppSettings.DEFAULT_MAIN_WINDOW_SIZE {
   if (
     persistedBounds !== null &&
-    displays.some((display) => windowFitsWithinDisplay(persistedBounds, display))
+    displayWorkAreas.some((workArea) => windowFitsWithinDisplay(persistedBounds, workArea))
   ) {
     return persistedBounds;
   }
@@ -353,23 +360,23 @@ export const make = Effect.gen(function* () {
     const shouldUseDarkColors = yield* electronTheme.shouldUseDarkColors;
     const persistedSettings = yield* desktopSettings.get;
     const persistedBounds = persistedSettings.mainWindowBounds;
-    const displayBoundsResult = yield* Effect.sync(() => {
+    const workAreaResult = yield* Effect.sync(() => {
       try {
         return {
           _tag: "Success" as const,
-          bounds: Electron.screen.getAllDisplays().map((display) => display.bounds),
+          workAreas: Electron.screen.getAllDisplays().map((display) => display.workArea),
         };
       } catch (cause) {
         return { _tag: "Failure" as const, cause };
       }
     });
-    const displayBounds =
-      displayBoundsResult._tag === "Success"
-        ? displayBoundsResult.bounds
+    const displayWorkAreas =
+      workAreaResult._tag === "Success"
+        ? workAreaResult.workAreas
         : yield* logWindowWarning("failed to read connected displays; using defaults", {
-            cause: displayBoundsResult.cause,
+            cause: workAreaResult.cause,
           }).pipe(Effect.as<readonly Electron.Rectangle[]>([]));
-    const initialBounds = resolveInitialMainWindowBounds(persistedBounds, displayBounds);
+    const initialBounds = resolveInitialMainWindowBounds(persistedBounds, displayWorkAreas);
     const restoredPersistedBounds = persistedBounds !== null && initialBounds === persistedBounds;
     if (persistedBounds !== null && initialBounds === DesktopAppSettings.DEFAULT_MAIN_WINDOW_SIZE) {
       yield* logWindowWarning("saved main window bounds could not be restored; using defaults");
