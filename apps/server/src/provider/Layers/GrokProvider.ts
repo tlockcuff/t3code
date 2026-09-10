@@ -44,6 +44,7 @@ import {
 } from "../acp/GrokAcpSupport.ts";
 import { sessionModelStateFromInitialize } from "../acp/AcpRuntimeModel.ts";
 import { discoverGrokSkills } from "../Drivers/GrokSkills.ts";
+import { fetchGrokUsage } from "../usage/grokUsage.ts";
 
 const GROK_PRESENTATION = {
   displayName: "Grok",
@@ -512,6 +513,7 @@ export const checkGrokProviderStatus = Effect.fn("checkGrokProviderStatus")(func
     });
   }
 
+  const usage = yield* Effect.promise(() => fetchGrokUsage({ updatedAt: checkedAt }));
   return buildServerProvider({
     presentation: GROK_PRESENTATION,
     enabled: grokSettings.enabled,
@@ -532,6 +534,7 @@ export const checkGrokProviderStatus = Effect.fn("checkGrokProviderStatus")(func
           }
         : {}),
     },
+    usage,
   });
 });
 

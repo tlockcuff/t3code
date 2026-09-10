@@ -119,11 +119,18 @@ import * as ProcessDiagnostics from "./diagnostics/ProcessDiagnostics.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
 import * as ProcessResourceMonitor from "./diagnostics/ProcessResourceMonitor.ts";
 import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
+import * as UpstreamSyncMonitor from "./install/UpstreamSyncMonitor.ts";
 import * as DesktopTelemetryReceiver from "./resourceTelemetry/DesktopTelemetryReceiver.ts";
 import * as NativeTelemetryClient from "./resourceTelemetry/NativeTelemetryClient.ts";
 import * as ResourceAttribution from "./resourceTelemetry/ResourceAttribution.ts";
 import * as ResourceMonitorBinary from "./resourceTelemetry/ResourceMonitorBinary.ts";
 import * as ResourceTelemetry from "./resourceTelemetry/ResourceTelemetry.ts";
+import * as ApnsClient from "./push/ApnsClient.ts";
+import * as ApnsConfig from "./push/ApnsConfig.ts";
+import * as ApnsProviderTokens from "./push/ApnsProviderTokens.ts";
+import * as DeviceTokenStore from "./push/DeviceTokenStore.ts";
+import { pushHttpApiLayer } from "./push/http.ts";
+import * as PushNotifier from "./push/PushNotifier.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import * as UsageService from "./usage/UsageService.ts";
 import { OrchestrationLayerLive } from "./orchestration/runtimeLayer.ts";
@@ -273,6 +280,16 @@ const PlatformServicesLive = Layer.unwrap(
   }),
 );
 
+const DeviceTokenStoreLayerLive = DeviceTokenStore.layer.pipe(
+  Layer.provide(SqlitePersistenceLayerLive),
+);
+
+const PushNotifierLayerLive = PushNotifier.layer.pipe(
+  Layer.provide(ApnsConfig.layer),
+  Layer.provide(ApnsClient.layer.pipe(Layer.provide(ApnsProviderTokens.layer))),
+  Layer.provide(DeviceTokenStoreLayerLive),
+);
+
 const ReactorLayerLive = Layer.empty.pipe(
   Layer.provideMerge(OrchestrationReactorLive),
   Layer.provideMerge(ProviderRuntimeIngestionLive),
@@ -281,7 +298,12 @@ const ReactorLayerLive = Layer.empty.pipe(
   Layer.provideMerge(ThreadDeletionReactorLive),
   Layer.provideMerge(ThreadSettlementReactor.layer),
   Layer.provideMerge(ThreadPullRequestReactor.layer),
-  Layer.provideMerge(AgentAwarenessRelay.layer.pipe(Layer.provide(ServerSecretStore.layer))),
+  Layer.provideMerge(
+    AgentAwarenessRelay.layer.pipe(
+      Layer.provide(ServerSecretStore.layer),
+      Layer.provide(PushNotifierLayerLive),
+    ),
+  ),
   Layer.provideMerge(RuntimeReceiptBusLive),
 );
 
@@ -525,6 +547,8 @@ const RuntimeDependenciesLive = RuntimeCoreDependenciesLive.pipe(
   Layer.provideMerge(ExternalLauncher.layer),
   Layer.provideMerge(RemoteOpenTargets.layer),
   Layer.provideMerge(ServerLifecycleEvents.layer),
+  Layer.provideMerge(UpstreamSyncMonitor.layer),
+  Layer.provideMerge(DeviceTokenStoreLayerLive),
   Layer.provide(NetService.layer),
 );
 
@@ -543,6 +567,7 @@ export const makeRoutesLayer = Layer.mergeAll(
       Layer.provide(connectHttpApiLayer),
       Layer.provide(orchestrationHttpApiLayer),
       Layer.provide(pullRequestHttpApiLayer),
+      Layer.provide(pushHttpApiLayer),
       Layer.provide(serverEnvironmentHttpApiLayer),
       Layer.provide(environmentAuthenticatedAuthLayer),
     ),

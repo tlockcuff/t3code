@@ -2654,6 +2654,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, ServerSettingsModule.layerTest(), Te
           assert.strictEqual(status.status, "ready");
           assert.strictEqual(status.installed, true);
           assert.strictEqual(status.auth.status, "authenticated");
+          assert.ok(status.usage, "Claude provider snapshot should include sidebar usage");
         }).pipe(
           Effect.provide(
             mockSpawnerLayer((args) => {

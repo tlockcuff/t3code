@@ -67,6 +67,7 @@ import Migration0052 from "./Migrations/052_PushDevices.ts";
 import Migration0053 from "./Migrations/053_ProjectionThreadHasRunningSubagents.ts";
 import Migration0054 from "./Migrations/054_ProjectionEpoch.ts";
 import Migration0055 from "./Migrations/055_ProjectionProjectsSpace.ts";
+import Migration0056 from "./Migrations/056_RepairCollidedProjectionMigrations.ts";
 
 /**
  * Migration loader with all migrations defined inline.
@@ -138,6 +139,7 @@ const migrationEntries = [
   [53, "ProjectionThreadHasRunningSubagents", Migration0053],
   [54, "ProjectionEpoch", Migration0054],
   [55, "ProjectionProjectsSpace", Migration0055],
+  [56, "RepairCollidedProjectionMigrations", Migration0056],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

@@ -133,6 +133,9 @@ import type { ProviderInstance } from "./provider/ProviderDriver.ts";
 import * as ProviderSessionDirectory from "./provider/Services/ProviderSessionDirectory.ts";
 import { ProviderAdapterRequestError } from "./provider/Errors.ts";
 import { makeManualOnlyProviderMaintenanceCapabilities } from "./provider/providerMaintenance.ts";
+import * as DeviceTokenStore from "./push/DeviceTokenStore.ts";
+import * as UpstreamSyncMonitor from "./install/UpstreamSyncMonitor.ts";
+import { createUnavailableUpstreamSyncState } from "./install/upstreamSyncLogic.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as ServiceLauncherClient from "./cloud/serviceLauncherClient.ts";
@@ -762,6 +765,16 @@ const buildAppUnderTest = (options?: {
             streamChanges: Stream.make([]),
             refresh: Effect.void,
             ...options?.layers?.usageLimitSources,
+          }),
+          Layer.mock(DeviceTokenStore.DeviceTokenStore)({
+            upsert: () => Effect.void,
+            remove: () => Effect.void,
+            list: () => Effect.succeed([]),
+          }),
+          Layer.mock(UpstreamSyncMonitor.UpstreamSyncMonitor)({
+            getState: Effect.succeed(createUnavailableUpstreamSyncState()),
+            refresh: Effect.succeed(createUnavailableUpstreamSyncState()),
+            streamChanges: Stream.empty,
           }),
         ),
       ),

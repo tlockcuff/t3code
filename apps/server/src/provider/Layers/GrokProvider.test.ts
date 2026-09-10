@@ -461,6 +461,7 @@ it.layer(NodeServices.layer)("checkGrokProviderStatus", (it) => {
         label: "xAI API key",
       });
       expect(snapshot.status).toBe("warning");
+      expect(snapshot.usage).toBeDefined();
     }),
   );
 });
