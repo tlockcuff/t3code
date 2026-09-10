@@ -6,11 +6,11 @@ import * as SqlClient from "effect/unstable/sql/SqlClient";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
 import { runMigrations } from "../Migrations.ts";
-import repairCollidedProjectionMigrations from "./056_RepairCollidedProjectionMigrations.ts";
+import repairCollidedProjectionMigrations from "./057_RepairCollidedProjectionMigrations.ts";
 
 const layer = it.layer(Layer.mergeAll(NodeSqliteClient.layerMemory()));
 
-layer("056_RepairCollidedProjectionMigrations", (it) => {
+layer("057_RepairCollidedProjectionMigrations", (it) => {
   it.effect("repairs schemas whose migration IDs were occupied by an older sequence", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
@@ -35,15 +35,16 @@ layer("056_RepairCollidedProjectionMigrations", (it) => {
           (48, 'ProjectionThreadLinkedPullRequest'),
           (49, 'ProjectionThreadsUnsettledAt'),
           (50, 'ClearAutomaticProjectModelDefaults'),
-          (51, 'UsageLedger'),
-          (52, 'PushDevices'),
-          (53, 'ProjectionThreadHasRunningSubagents'),
-          (54, 'ProjectionEpoch'),
-          (55, 'ProjectionProjectsSpace')
+          (51, 'ProjectionContextUsageIndex'),
+          (52, 'UsageLedger'),
+          (53, 'PushDevices'),
+          (54, 'ProjectionThreadHasRunningSubagents'),
+          (55, 'ProjectionEpoch'),
+          (56, 'ProjectionProjectsSpace')
       `;
 
-      const executed = yield* runMigrations({ toMigrationInclusive: 56 });
-      assert.deepStrictEqual(executed, [[56, "RepairCollidedProjectionMigrations"]]);
+      const executed = yield* runMigrations({ toMigrationInclusive: 57 });
+      assert.deepStrictEqual(executed, [[57, "RepairCollidedProjectionMigrations"]]);
 
       const projects = yield* sql<{
         readonly autoPull: number;

@@ -110,7 +110,7 @@ layer("053_ProjectionThreadHasRunningSubagents", (it) => {
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
 
-      yield* runMigrations({ toMigrationInclusive: 52 });
+      yield* runMigrations({ toMigrationInclusive: 53 });
 
       // running session, task still open -> 1
       yield* insertThread(sql, "thread-open-running");
@@ -160,7 +160,7 @@ layer("053_ProjectionThreadHasRunningSubagents", (it) => {
       yield* insertThread(sql, "thread-no-tasks");
       yield* insertSession(sql, "thread-no-tasks", "running");
 
-      yield* runMigrations({ toMigrationInclusive: 53 });
+      yield* runMigrations({ toMigrationInclusive: 54 });
 
       const rows = yield* sql<{
         readonly threadId: string;
@@ -186,7 +186,7 @@ layer("053_ProjectionThreadHasRunningSubagents", (it) => {
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
 
-      yield* runMigrations({ toMigrationInclusive: 52 });
+      yield* runMigrations({ toMigrationInclusive: 53 });
 
       // completed has a LATER sequence but an EARLIER created_at than started;
       // ordering by created_at alone would wrongly treat the task as open.
@@ -209,7 +209,7 @@ layer("053_ProjectionThreadHasRunningSubagents", (it) => {
         createdAt: "2026-02-24T00:01:00.000Z",
       });
 
-      yield* runMigrations({ toMigrationInclusive: 53 });
+      yield* runMigrations({ toMigrationInclusive: 54 });
 
       const rows = yield* sql<{ readonly hasRunningSubagents: number }>`
         SELECT has_running_subagents AS "hasRunningSubagents"
@@ -225,9 +225,9 @@ layer("053_ProjectionThreadHasRunningSubagents", (it) => {
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
 
-      yield* runMigrations({ toMigrationInclusive: 53 });
+      yield* runMigrations({ toMigrationInclusive: 54 });
       // Re-running the migration must not fail on the already-present column.
-      yield* runMigrations({ toMigrationInclusive: 53 });
+      yield* runMigrations({ toMigrationInclusive: 54 });
 
       const columns = yield* sql<{ readonly name: string }>`
         PRAGMA table_info(projection_threads)

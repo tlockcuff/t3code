@@ -13,7 +13,7 @@ layer("055_ProjectionProjectsSpace", (it) => {
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
 
-      yield* runMigrations({ toMigrationInclusive: 54 });
+      yield* runMigrations({ toMigrationInclusive: 55 });
 
       yield* sql`
         INSERT INTO projection_projects (
@@ -38,7 +38,7 @@ layer("055_ProjectionProjectsSpace", (it) => {
         )
       `;
 
-      yield* runMigrations({ toMigrationInclusive: 55 });
+      yield* runMigrations({ toMigrationInclusive: 56 });
 
       const rows = yield* sql<{ readonly space: string | null }>`
         SELECT space FROM projection_projects WHERE project_id = 'project-1'
@@ -52,8 +52,8 @@ layer("055_ProjectionProjectsSpace", (it) => {
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
 
-      yield* runMigrations({ toMigrationInclusive: 55 });
-      yield* runMigrations({ toMigrationInclusive: 55 });
+      yield* runMigrations({ toMigrationInclusive: 56 });
+      yield* runMigrations({ toMigrationInclusive: 56 });
 
       const columns = yield* sql<{ readonly name: string }>`
         PRAGMA table_info(projection_projects)
