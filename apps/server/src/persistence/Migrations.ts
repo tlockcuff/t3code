@@ -62,13 +62,14 @@ import Migration0047 from "./Migrations/047_ProjectionProjectIcon.ts";
 import Migration0048 from "./Migrations/048_ProjectionThreadBranchPullRequest.ts";
 import Migration0049 from "./Migrations/049_ProjectionThreadsActiveOrderKey.ts";
 import Migration0050 from "./Migrations/050_ProjectionThreadPullRequests.ts";
-import Migration0051 from "./Migrations/051_ProjectionContextUsageIndex.ts";
-import Migration0052 from "./Migrations/052_UsageLedger.ts";
-import Migration0053 from "./Migrations/053_PushDevices.ts";
-import Migration0054 from "./Migrations/054_ProjectionThreadHasRunningSubagents.ts";
-import Migration0055 from "./Migrations/055_ProjectionEpoch.ts";
-import Migration0056 from "./Migrations/056_ProjectionProjectsSpace.ts";
-import Migration0057 from "./Migrations/057_RepairCollidedProjectionMigrations.ts";
+import Migration0051 from "./Migrations/051_ProjectionThreadMessageContext.ts";
+import Migration0052 from "./Migrations/052_ProjectionContextUsageIndex.ts";
+import Migration0053 from "./Migrations/053_UsageLedger.ts";
+import Migration0054 from "./Migrations/054_PushDevices.ts";
+import Migration0055 from "./Migrations/055_ProjectionThreadHasRunningSubagents.ts";
+import Migration0056 from "./Migrations/056_ProjectionEpoch.ts";
+import Migration0057 from "./Migrations/057_ProjectionProjectsSpace.ts";
+import Migration0058 from "./Migrations/058_RepairCollidedProjectionMigrations.ts";
 
 /**
  * Migration loader with all migrations defined inline.
@@ -131,18 +132,19 @@ const migrationEntries = [
   [48, "ProjectionThreadBranchPullRequest", Migration0048],
   [49, "ProjectionThreadsActiveOrderKey", Migration0049],
   [50, "ProjectionThreadPullRequests", Migration0050],
+  [51, "ProjectionThreadMessageContext", Migration0051],
   // Fork migrations, renumbered above upstream's range each time an upstream
-  // sync reuses IDs the fork had already taken (33-40, then 50). They are
-  // re-runnable (IF NOT EXISTS / PRAGMA column guards / INSERT OR IGNORE), so
-  // databases that applied the old numbers re-run them as no-ops under the new
-  // `${id}_${name}` keys.
-  [51, "ProjectionContextUsageIndex", Migration0051],
-  [52, "UsageLedger", Migration0052],
-  [53, "PushDevices", Migration0053],
-  [54, "ProjectionThreadHasRunningSubagents", Migration0054],
-  [55, "ProjectionEpoch", Migration0055],
-  [56, "ProjectionProjectsSpace", Migration0056],
-  [57, "RepairCollidedProjectionMigrations", Migration0057],
+  // sync reuses IDs the fork had already taken (33-40, then 50, then 51). They
+  // are re-runnable (IF NOT EXISTS / PRAGMA column guards / INSERT OR IGNORE),
+  // so databases that applied the old numbers re-run them as no-ops under the
+  // new `${id}_${name}` keys.
+  [52, "ProjectionContextUsageIndex", Migration0052],
+  [53, "UsageLedger", Migration0053],
+  [54, "PushDevices", Migration0054],
+  [55, "ProjectionThreadHasRunningSubagents", Migration0055],
+  [56, "ProjectionEpoch", Migration0056],
+  [57, "ProjectionProjectsSpace", Migration0057],
+  [58, "RepairCollidedProjectionMigrations", Migration0058],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
