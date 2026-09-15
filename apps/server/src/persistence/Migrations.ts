@@ -71,6 +71,7 @@ import Migration0056 from "./Migrations/056_ProjectionEpoch.ts";
 import Migration0057 from "./Migrations/057_ProjectionProjectsSpace.ts";
 import Migration0058 from "./Migrations/058_RepairCollidedProjectionMigrations.ts";
 import Migration0059 from "./Migrations/059_RepairProjectionThreadMessageContext.ts";
+import Migration0060 from "./Migrations/060_ProjectionThreadTitleState.ts";
 
 /**
  * Migration loader with all migrations defined inline.
@@ -147,6 +148,9 @@ const migrationEntries = [
   [57, "ProjectionProjectsSpace", Migration0057],
   [58, "RepairCollidedProjectionMigrations", Migration0058],
   [59, "RepairProjectionThreadMessageContext", Migration0059],
+  // Upstream's 052_ProjectionThreadTitleState, renumbered to 60 because the
+  // fork already holds 52, and given a column guard upstream does not need.
+  [60, "ProjectionThreadTitleState", Migration0060],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
