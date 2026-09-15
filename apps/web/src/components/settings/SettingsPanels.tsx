@@ -11,6 +11,7 @@ import {
   type ProviderInstanceId,
   type ScopedThreadRef,
   type SidebarProjectGroupingMode,
+  type SidebarUsageDisplayMode,
 } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
@@ -20,6 +21,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   DEFAULT_ENVIRONMENT_IDENTIFICATION_MODE,
+  DEFAULT_SIDEBAR_USAGE_DISPLAY_MODE,
   DEFAULT_UNIFIED_SETTINGS,
   type DiffLayout,
   type EnvironmentIdentificationMode,
@@ -167,6 +169,7 @@ import {
   useSettingsSearchTarget,
   useSettingsSearchTargetId,
 } from "./settingsLayout";
+import { NotificationsSettingsSection } from "./NotificationsSettingsSection";
 import { searchableSetting } from "./settingsSearch";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { PanelAnimationsPreview } from "./PanelAnimationsPreview";
@@ -2747,6 +2750,35 @@ export function GeneralSettingsPanel() {
                 onOpenChange={setBackgroundActivityDialogOpen}
               />
             </>
+          }
+        />
+      </SettingsSection>
+
+      <NotificationsSettingsSection settings={settings} updateSettings={updateSettings} />
+
+      <SettingsSection id="usage" title="Usage">
+        <SettingsRow
+          {...searchableSetting("usage-display-mode")}
+          description="Show how much of each limit is spent, or how much is still available."
+          control={
+            <Select
+              value={settings.sidebarUsageDisplayMode ?? DEFAULT_SIDEBAR_USAGE_DISPLAY_MODE}
+              onValueChange={(value) => {
+                updateSettings({ sidebarUsageDisplayMode: value as SidebarUsageDisplayMode });
+              }}
+            >
+              <SelectTrigger className="w-full sm:w-40" aria-label="Usage display mode">
+                <SelectValue>
+                  {(value: SidebarUsageDisplayMode) =>
+                    value === "remaining" ? "Remaining" : "Used"
+                  }
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup>
+                <SelectItem value="used">Used</SelectItem>
+                <SelectItem value="remaining">Remaining</SelectItem>
+              </SelectPopup>
+            </Select>
           }
         />
       </SettingsSection>

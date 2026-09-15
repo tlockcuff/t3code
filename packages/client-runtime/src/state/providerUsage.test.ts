@@ -38,7 +38,11 @@ describe("SidebarUsageStatus.logic", () => {
   it("formats percent and reset labels", () => {
     expect(formatUsagePercent(77.2)).toBe("77%");
     const now = 1_700_000_000_000;
-    expect(formatUsageReset(now + 90 * 60_000, now)).toBe("2h");
+    expect(formatUsageReset(now + 90 * 60_000, now)).toBe("1h 30m");
+    expect(formatUsageReset(now + 45 * 60_000, now)).toBe("45m");
+    // Truncates, so the label only counts down between refreshes.
+    expect(formatUsageReset(now + (19 * 60 + 13) * 60_000 + 59_000, now)).toBe("19h 13m");
+    expect(formatUsageReset(now + 50 * 60 * 60_000, now)).toBe("2d 2h");
   });
 
   it("switches display percent between used and remaining", () => {

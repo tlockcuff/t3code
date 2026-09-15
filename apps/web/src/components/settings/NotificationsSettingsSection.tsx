@@ -80,7 +80,11 @@ export function NotificationsSettingsSection({
     settings.notificationSoundEnabled || settings.desktopNotificationsEnabled;
 
   return (
-    <SettingsSection title="Notifications" icon={<BellIcon className="size-3.5" />}>
+    <SettingsSection
+      id="notifications"
+      title="Notifications"
+      icon={<BellIcon className="size-3.5" />}
+    >
       <SettingsRow
         title="Notification sound"
         description="Play a sound when an agent needs you and the app is not focused."

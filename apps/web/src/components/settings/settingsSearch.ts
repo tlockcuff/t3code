@@ -411,6 +411,19 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["build plan composer old"],
   },
   {
+    id: "usage-display-mode",
+    title: "Usage display",
+    to: "/settings/general",
+    searchTerms: ["limits percent used remaining left quota sidebar spent"],
+  },
+  {
+    id: "notification-sound",
+    title: "Notification sound",
+    to: "/settings/general",
+    targetId: "notifications",
+    searchTerms: ["sound audio volume chime alert agent finished attention desktop notifications"],
+  },
+  {
     id: "legacy-context-window-indicator",
     title: "Context window indicator (legacy)",
     to: "/settings/general",

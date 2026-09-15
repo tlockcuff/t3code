@@ -80,12 +80,14 @@ export function formatUsageReset(
   if (typeof resetsAt !== "number" || !Number.isFinite(resetsAt)) return null;
   const deltaMs = resetsAt - nowMs;
   if (deltaMs <= 0) return "resetting";
-  const minutes = Math.round(deltaMs / 60_000);
+  // Truncate rather than round so the label only ever counts down: rounding
+  // would let "19h 13m" tick up to "19h 14m" between refreshes.
+  const minutes = Math.floor(deltaMs / 60_000);
   if (minutes < 60) return `${minutes}m`;
-  const hours = Math.round(minutes / 60);
-  if (hours < 48) return `${hours}h`;
-  const days = Math.round(hours / 24);
-  return `${days}d`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) return `${hours}h ${minutes % 60}m`;
+  const days = Math.floor(hours / 24);
+  return `${days}d ${hours % 24}h`;
 }
 
 export function formatUsagePercent(value: number): string {
