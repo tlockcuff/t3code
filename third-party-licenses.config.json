@@ -131,7 +131,7 @@
       "generatedNotices": [
         {
           "licenseId": "Apache-2.0",
-          "copyrights": ["Copyright 2009, 2010, 2013 André Berg"]
+          "copyrights": ["Copyright 2009, 2010, 2013 Andr\u00e9 Berg"]
         }
       ]
     },
@@ -472,6 +472,132 @@
       "generatedNotice": {
         "licenseId": "MIT",
         "copyrights": ["Copyright (c) 2025 opencode"]
+      }
+    },
+    {
+      "name": "onnxruntime-node",
+      "license": "MIT",
+      "sourceUrl": "https://github.com/microsoft/onnxruntime",
+      "generatedNotice": {
+        "licenseId": "MIT",
+        "copyrights": ["Copyright (c) Microsoft Corporation. All rights reserved."]
+      }
+    },
+    {
+      "name": "onnxruntime-common",
+      "license": "MIT",
+      "sourceUrl": "https://github.com/microsoft/onnxruntime",
+      "generatedNotice": {
+        "licenseId": "MIT",
+        "copyrights": ["Copyright (c) Microsoft Corporation. All rights reserved."]
+      }
+    },
+    {
+      "name": "onnxruntime-web",
+      "license": "MIT",
+      "sourceUrl": "https://github.com/microsoft/onnxruntime",
+      "generatedNotice": {
+        "licenseId": "MIT",
+        "copyrights": ["Copyright (c) Microsoft Corporation. All rights reserved."]
+      }
+    },
+    {
+      "name": "guid-typescript",
+      "license": "ISC",
+      "sourceUrl": "https://github.com/NicolasDeveloper/guid-typescript",
+      "generatedNotice": {
+        "licenseId": "ISC",
+        "copyrights": ["Copyright (c) Nicolas Almonte"]
+      }
+    },
+    {
+      "name": "@img/sharp-libvips-darwin-arm64",
+      "license": "LGPL-3.0-or-later",
+      "sourceUrl": "https://github.com/lovell/sharp-libvips",
+      "generatedNotice": {
+        "licenseId": "LGPL-3.0-or-later",
+        "preamble": [
+          "This package contains prebuilt binaries of libvips and its dependencies.",
+          "libvips is licensed under the GNU Lesser General Public License v3.0 or later.",
+          "The bundled third-party libraries and their licenses are listed in the package README:",
+          "https://github.com/lovell/sharp-libvips"
+        ],
+        "copyrights": ["Copyright (c) Lovell Fuller and contributors"]
+      }
+    },
+    {
+      "name": "@img/sharp-libvips-darwin-x64",
+      "license": "LGPL-3.0-or-later",
+      "sourceUrl": "https://github.com/lovell/sharp-libvips",
+      "generatedNotice": {
+        "licenseId": "LGPL-3.0-or-later",
+        "preamble": [
+          "This package contains prebuilt binaries of libvips and its dependencies.",
+          "libvips is licensed under the GNU Lesser General Public License v3.0 or later.",
+          "The bundled third-party libraries and their licenses are listed in the package README:",
+          "https://github.com/lovell/sharp-libvips"
+        ],
+        "copyrights": ["Copyright (c) Lovell Fuller and contributors"]
+      }
+    },
+    {
+      "name": "@img/sharp-libvips-linux-arm64",
+      "license": "LGPL-3.0-or-later",
+      "sourceUrl": "https://github.com/lovell/sharp-libvips",
+      "generatedNotice": {
+        "licenseId": "LGPL-3.0-or-later",
+        "preamble": [
+          "This package contains prebuilt binaries of libvips and its dependencies.",
+          "libvips is licensed under the GNU Lesser General Public License v3.0 or later.",
+          "The bundled third-party libraries and their licenses are listed in the package README:",
+          "https://github.com/lovell/sharp-libvips"
+        ],
+        "copyrights": ["Copyright (c) Lovell Fuller and contributors"]
+      }
+    },
+    {
+      "name": "@img/sharp-libvips-linux-x64",
+      "license": "LGPL-3.0-or-later",
+      "sourceUrl": "https://github.com/lovell/sharp-libvips",
+      "generatedNotice": {
+        "licenseId": "LGPL-3.0-or-later",
+        "preamble": [
+          "This package contains prebuilt binaries of libvips and its dependencies.",
+          "libvips is licensed under the GNU Lesser General Public License v3.0 or later.",
+          "The bundled third-party libraries and their licenses are listed in the package README:",
+          "https://github.com/lovell/sharp-libvips"
+        ],
+        "copyrights": ["Copyright (c) Lovell Fuller and contributors"]
+      }
+    },
+    {
+      "name": "@img/sharp-libvips-linuxmusl-arm64",
+      "license": "LGPL-3.0-or-later",
+      "sourceUrl": "https://github.com/lovell/sharp-libvips",
+      "generatedNotice": {
+        "licenseId": "LGPL-3.0-or-later",
+        "preamble": [
+          "This package contains prebuilt binaries of libvips and its dependencies.",
+          "libvips is licensed under the GNU Lesser General Public License v3.0 or later.",
+          "The bundled third-party libraries and their licenses are listed in the package README:",
+          "https://github.com/lovell/sharp-libvips"
+        ],
+        "copyrights": ["Copyright (c) Lovell Fuller and contributors"]
+      }
+    },
+    {
+      "name": "@img/sharp-libvips-linuxmusl-x64",
+      "license": "LGPL-3.0-or-later",
+      "sourceUrl": "https://github.com/lovell/sharp-libvips",
+      "generatedNotice": {
+        "licenseId": "LGPL-3.0-or-later",
+        "preamble": [
+          "This package contains prebuilt binaries of libvips and its dependencies.",
+          "libvips is licensed under the GNU Lesser General Public License v3.0 or later.",
+          "The bundled third-party libraries and their licenses are listed in the package README:",
+          "https://github.com/lovell/sharp-libvips"
+        ],
+        "copyrights": ["Copyright (c) Lovell Fuller and contributors"]
       }
     }
   ]
