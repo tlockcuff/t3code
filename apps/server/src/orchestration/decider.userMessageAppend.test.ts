@@ -38,6 +38,7 @@ const readModelWithThread = Effect.gen(function* () {
       scripts: [],
       createdAt,
       updatedAt: createdAt,
+      space: null,
     },
   });
   return yield* projectEvent(withProject, {
