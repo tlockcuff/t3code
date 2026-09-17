@@ -17,6 +17,7 @@ import {
   formatUsageReset,
   getProviderUsageSidebarEntries,
   remainingFromUsed,
+  usagePaceAtReset,
   type ProviderUsageSidebarEntry,
 } from "@t3tools/client-runtime/state/provider-usage";
 import { usageBarClass, usageToneClass } from "../usageToneClasses";
@@ -36,33 +37,77 @@ function latestUsageUpdatedAt(
   return latest;
 }
 
+/**
+ * One window: label and pace projection above the bar, spend and countdown
+ * below it. The bar's fill is the current figure and the hairline marks where
+ * the current pace lands at reset, so the gap between them reads as headroom.
+ */
 function UsageWindowRow(props: {
   readonly label: string;
   readonly usedPercent: number;
+  readonly windowMinutes?: number | null;
   readonly displayMode: SidebarUsageDisplayMode;
   readonly resetsAt?: number | null;
+  readonly nowMs: number;
 }) {
   const remaining = remainingFromUsed(props.usedPercent);
   const displayPercent = displayUsagePercent(props.usedPercent, props.displayMode);
-  const resetLabel = formatUsageReset(props.resetsAt, Date.now());
+  const resetLabel = formatUsageReset(props.resetsAt, props.nowMs);
+  const pace = usagePaceAtReset(
+    {
+      usedPercent: props.usedPercent,
+      ...(props.windowMinutes !== undefined ? { windowMinutes: props.windowMinutes } : {}),
+      ...(props.resetsAt !== undefined ? { resetsAt: props.resetsAt } : {}),
+    },
+    props.displayMode,
+    props.nowMs,
+  );
   return (
-    <div className="flex flex-col gap-1">
-      <div className="flex items-center justify-between gap-2 text-[11px] leading-none">
-        <span className="truncate text-muted-foreground">{props.label}</span>
-        <span className={cn("shrink-0 tabular-nums", usageToneClass(remaining))}>
-          {formatUsageDisplayLabel(props.usedPercent, props.displayMode)}
-          {resetLabel ? ` · ${resetLabel}` : ""}
+    <div className="flex flex-col gap-1.5">
+      <div className="flex items-baseline justify-between gap-2 text-[11px] leading-none">
+        <span className="truncate font-medium text-sidebar-foreground">{props.label}</span>
+        <span className="flex items-baseline justify-between gap-1 text-[11px] leading-none text-muted-foreground">
+          {pace ? (
+            <span
+              className={cn(
+                "shrink-0 tabular-nums",
+                usageToneClass(pace.projectedRemainingPercent),
+              )}
+            >
+              {pace.label}
+            </span>
+          ) : null}
+          <span className="shrink-0 tabular-nums">·</span>
+          <span className={cn("shrink-0 tabular-nums", usageToneClass(remaining))}>
+            {formatUsageDisplayLabel(props.usedPercent, props.displayMode)}
+          </span>
+          <span className="shrink-0 tabular-nums">·</span>
+          {resetLabel ? (
+            <span className="shrink-0 truncate tabular-nums">
+              {resetLabel === "resetting" ? "Resetting" : `${resetLabel}`}
+            </span>
+          ) : null}
         </span>
       </div>
-      <div className="h-1 overflow-hidden rounded-full bg-muted/60">
-        <div
-          className={cn(
-            "h-full rounded-full transition-[width] duration-200",
-            usageBarClass(remaining),
-          )}
-          style={{ width: `${displayPercent}%` }}
-        />
+      <div className="relative h-1">
+        <div className="absolute inset-0 overflow-hidden rounded-full bg-muted/60">
+          <div
+            className={cn(
+              "h-full rounded-full transition-[width] duration-200",
+              usageBarClass(remaining),
+            )}
+            style={{ width: `${displayPercent}%` }}
+          />
+        </div>
+        {pace ? (
+          <span
+            aria-hidden
+            className="absolute inset-y-[-1px] w-px -translate-x-1/2 rounded-full bg-sidebar-foreground/70"
+            style={{ left: `${pace.markerPercent}%` }}
+          />
+        ) : null}
       </div>
+      <div className="flex items-baseline justify-between gap-2 text-[11px] leading-none text-muted-foreground"></div>
     </div>
   );
 }
@@ -70,10 +115,11 @@ function UsageWindowRow(props: {
 function ProviderUsageExpanded(props: {
   readonly entry: ProviderUsageSidebarEntry;
   readonly displayMode: SidebarUsageDisplayMode;
+  readonly nowMs: number;
 }) {
   const Icon = PROVIDER_ICON_BY_PROVIDER[props.entry.driver];
   return (
-    <div className="flex flex-col gap-2 rounded-md bg-sidebar-accent/40 px-2 py-2">
+    <div className="flex flex-col gap-2 rounded-md bg-sidebar-accent/40 px-1 py-2">
       <div className="flex min-w-0 items-center gap-1.5 text-[11px] font-medium text-sidebar-foreground">
         {Icon ? <Icon className="size-3 shrink-0" aria-hidden="true" /> : null}
         <span className="truncate">{props.entry.displayName}</span>
@@ -83,13 +129,15 @@ function ProviderUsageExpanded(props: {
           </span>
         ) : null}
       </div>
-      <div className="flex flex-col gap-2">
+      <div className="flex flex-col gap-1">
         {props.entry.usage.windows.map((window) => (
           <UsageWindowRow
             key={window.id}
             label={window.label}
             usedPercent={window.usedPercent}
             displayMode={props.displayMode}
+            nowMs={props.nowMs}
+            {...(window.windowMinutes !== undefined ? { windowMinutes: window.windowMinutes } : {})}
             {...(window.resetsAt !== undefined ? { resetsAt: window.resetsAt } : {})}
           />
         ))}
@@ -145,8 +193,9 @@ export function SidebarUsageStatus() {
   );
   const lastUpdatedAt = useMemo(() => latestUsageUpdatedAt(entries), [entries]);
   const [open, setOpen] = useState(false);
-  // Tick while expanded so "Updated Xm ago" stays fresh without polling when collapsed.
-  const [, setNowMs] = useState(() => Date.now());
+  // Tick while expanded so the countdowns and pace projections stay fresh
+  // without polling when collapsed.
+  const [nowMs, setNowMs] = useState(() => Date.now());
   useEffect(() => {
     if (!open) return;
     setNowMs(Date.now());
@@ -182,7 +231,12 @@ export function SidebarUsageStatus() {
       <CollapsiblePanel>
         <div className="flex flex-col gap-1.5 px-1 pb-1 pt-0.5">
           {entries.map((entry) => (
-            <ProviderUsageExpanded key={entry.instanceId} entry={entry} displayMode={displayMode} />
+            <ProviderUsageExpanded
+              key={entry.instanceId}
+              entry={entry}
+              displayMode={displayMode}
+              nowMs={nowMs}
+            />
           ))}
           <button
             type="button"

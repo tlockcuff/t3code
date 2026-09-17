@@ -2,6 +2,7 @@ import {
   ProviderDriverKind,
   type ServerProvider,
   type ServerProviderUsage,
+  type ServerProviderUsageWindowLegacy,
   type SidebarUsageDisplayMode,
 } from "@t3tools/contracts";
 
@@ -158,4 +159,79 @@ export function usageTone(remainingPercent: number): UsageTone {
   if (remainingPercent <= 10) return "critical";
   if (remainingPercent <= 25) return "warning";
   return "normal";
+}
+
+/**
+ * How far into a window the clock is, 0..1, or null when the window never
+ * reports its length or reset. Both are optional on the legacy wire shape,
+ * so every pacing caller has to handle their absence.
+ */
+export function usageElapsedShare(
+  window: Pick<ServerProviderUsageWindowLegacy, "windowMinutes" | "resetsAt">,
+  nowMs: number,
+): number | null {
+  const { windowMinutes, resetsAt } = window;
+  if (typeof windowMinutes !== "number" || !Number.isFinite(windowMinutes) || windowMinutes <= 0) {
+    return null;
+  }
+  if (typeof resetsAt !== "number" || !Number.isFinite(resetsAt)) return null;
+  const lengthMs = windowMinutes * 60_000;
+  return Math.min(1, Math.max(0, (lengthMs - (resetsAt - nowMs)) / lengthMs));
+}
+
+/**
+ * Below this share of the window, a projection says more about rounding than
+ * about spending: at 2% elapsed a single percent used already extrapolates to
+ * half the quota. Pacing stays hidden until the window has enough history.
+ */
+const PACE_MIN_ELAPSED = 0.05;
+
+/**
+ * Where the current pace lands by reset: usage extrapolated over the whole
+ * window, as a percent of quota, clamped to 0..100. Null when the window has
+ * no clock or is too young to extrapolate from.
+ *
+ * A window already spent past 100% is reported as 100 rather than dropped, so
+ * a blown budget still draws its marker at the end of the bar.
+ */
+export function projectedUsedPercentAtReset(
+  window: Pick<ServerProviderUsageWindowLegacy, "usedPercent" | "windowMinutes" | "resetsAt">,
+  nowMs: number,
+): number | null {
+  const elapsed = usageElapsedShare(window, nowMs);
+  if (elapsed === null || elapsed < PACE_MIN_ELAPSED) return null;
+  return clampUsagePercent(clampUsagePercent(window.usedPercent) / elapsed);
+}
+
+/**
+ * The pacing readout for one window: where the bar's marker goes, and the
+ * projection phrased in the user's chosen display mode.
+ *
+ * `markerPercent` is in the bar's own coordinates, so it follows the display
+ * mode the fill uses: "used" bars fill left-to-right with spend and mark the
+ * projected spend, while "remaining" bars fill with what is left and mark what
+ * would be left at reset.
+ */
+export function usagePaceAtReset(
+  window: Pick<ServerProviderUsageWindowLegacy, "usedPercent" | "windowMinutes" | "resetsAt">,
+  mode: SidebarUsageDisplayMode,
+  nowMs: number,
+): {
+  readonly markerPercent: number;
+  readonly projectedRemainingPercent: number;
+  readonly label: string;
+} | null {
+  const projectedUsed = projectedUsedPercentAtReset(window, nowMs);
+  if (projectedUsed === null) return null;
+  const markerPercent = displayUsagePercent(projectedUsed, mode);
+  // The projection is an estimate, so it is hedged with "~" and never shown to
+  // a precision the underlying pace cannot support.
+  const percent = formatUsagePercent(markerPercent);
+  return {
+    markerPercent,
+    // Urgency keys off quota, so callers colour the projection by what it
+    // leaves at reset rather than by the marker's position in the bar.
+    projectedRemainingPercent: remainingFromUsed(projectedUsed),
+    label: mode === "remaining" ? `~${percent} left at reset` : `~${percent} used at reset`,
+  };
 }

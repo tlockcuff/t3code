@@ -37,6 +37,7 @@ function ProviderUsageCard(props: {
             usedPercent={window.usedPercent}
             displayMode={DISPLAY_MODE}
             size="regular"
+            {...(window.windowMinutes !== undefined ? { windowMinutes: window.windowMinutes } : {})}
             {...(window.resetsAt !== undefined ? { resetsAt: window.resetsAt } : {})}
           />
         ))}

@@ -5,6 +5,7 @@ import {
   formatUsageReset,
   getProviderUsageSidebarEntries,
   remainingFromUsed,
+  usagePaceAtReset,
   type ProviderUsageSidebarEntry,
 } from "@t3tools/client-runtime/state/provider-usage";
 import { useMemo } from "react";
@@ -66,53 +67,89 @@ export function useProviderUsageEntries(): ReadonlyArray<ProviderUsageSidebarEnt
   }, [serverConfigs]);
 }
 
-/** A single usage window: label, percent + reset on the right, bar underneath. */
+/**
+ * A single usage window: label and pace projection above the bar, spend and
+ * countdown below it. The bar's fill is the current figure and the hairline
+ * marks where the current pace lands at reset.
+ */
 export function UsageWindowRow(props: {
   readonly label: string;
   readonly usedPercent: number;
+  readonly windowMinutes?: number | null;
   readonly displayMode: SidebarUsageDisplayMode;
   readonly resetsAt?: number | null;
+  readonly nowMs?: number;
   readonly size?: "compact" | "regular";
 }) {
   const colors = useUsageColors();
   const regular = props.size === "regular";
+  const nowMs = props.nowMs ?? Date.now();
   const remaining = remainingFromUsed(props.usedPercent);
   const displayPercent = displayUsagePercent(props.usedPercent, props.displayMode);
-  const resetLabel = formatUsageReset(props.resetsAt, Date.now());
+  const resetLabel = formatUsageReset(props.resetsAt, nowMs);
+  const pace = usagePaceAtReset(
+    {
+      usedPercent: props.usedPercent,
+      ...(props.windowMinutes !== undefined ? { windowMinutes: props.windowMinutes } : {}),
+      ...(props.resetsAt !== undefined ? { resetsAt: props.resetsAt } : {}),
+    },
+    props.displayMode,
+    nowMs,
+  );
+  const labelClass = regular ? "text-base" : "text-[11px]";
   return (
     <View className={regular ? "gap-1.5" : "gap-1"}>
       <View className="flex-row items-center justify-between gap-2">
-        <Text
-          className={
-            regular
-              ? "flex-1 text-base text-foreground"
-              : "flex-1 text-[11px] text-foreground-muted"
-          }
-          numberOfLines={1}
-        >
+        <Text className={`flex-1 ${labelClass} text-foreground`} numberOfLines={1}>
           {props.label}
         </Text>
+        {pace ? (
+          <Text
+            className={`shrink-0 ${labelClass}`}
+            style={{ color: usageToneColor(pace.projectedRemainingPercent, colors) }}
+            numberOfLines={1}
+          >
+            {pace.label}
+          </Text>
+        ) : null}
+      </View>
+      <View className={regular ? "h-1.5 justify-center" : "h-1 justify-center"}>
+        <View
+          className="absolute inset-x-0 h-full overflow-hidden rounded-full"
+          style={{ backgroundColor: colors.track }}
+        >
+          <View
+            className="h-full rounded-full"
+            style={{
+              width: `${displayPercent}%`,
+              backgroundColor: usageBarColor(remaining, colors),
+            }}
+          />
+        </View>
+        {pace ? (
+          <View
+            className="absolute w-px rounded-full"
+            style={{
+              left: `${pace.markerPercent}%`,
+              top: -1,
+              bottom: -1,
+              backgroundColor: colors.muted,
+            }}
+          />
+        ) : null}
+      </View>
+      <View className="flex-row items-center justify-between gap-2">
         <Text
-          className={regular ? "shrink-0 text-base" : "shrink-0 text-[11px]"}
+          className={`shrink-0 ${labelClass}`}
           style={{ color: usageToneColor(remaining, colors) }}
         >
           {formatUsageDisplayLabel(props.usedPercent, props.displayMode)}
-          {resetLabel ? ` · ${resetLabel}` : ""}
         </Text>
-      </View>
-      <View
-        className={
-          regular ? "h-1.5 overflow-hidden rounded-full" : "h-1 overflow-hidden rounded-full"
-        }
-        style={{ backgroundColor: colors.track }}
-      >
-        <View
-          className="h-full rounded-full"
-          style={{
-            width: `${displayPercent}%`,
-            backgroundColor: usageBarColor(remaining, colors),
-          }}
-        />
+        {resetLabel ? (
+          <Text className={`shrink-0 ${labelClass} text-foreground-muted`} numberOfLines={1}>
+            {resetLabel === "resetting" ? "Resetting" : `Resets in ${resetLabel}`}
+          </Text>
+        ) : null}
       </View>
     </View>
   );

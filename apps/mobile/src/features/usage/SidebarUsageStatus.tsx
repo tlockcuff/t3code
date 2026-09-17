@@ -42,6 +42,7 @@ function ProviderUsageExpanded(props: {
             label={window.label}
             usedPercent={window.usedPercent}
             displayMode={props.displayMode}
+            {...(window.windowMinutes !== undefined ? { windowMinutes: window.windowMinutes } : {})}
             {...(window.resetsAt !== undefined ? { resetsAt: window.resetsAt } : {})}
           />
         ))}
