@@ -34,11 +34,11 @@ export const registerPushDeviceOverHttp = Effect.fn(
 }) {
   return yield* executeAuthenticatedEnvironmentHttpRequest({
     ...input,
+    group: "push",
     method: "POST",
     url: (httpBaseUrl) => makeEnvironmentHttpApiUrlBuilder(httpBaseUrl).push.registerDevice(),
     timeoutMs: input.timeoutMs ?? DEFAULT_PUSH_REGISTRATION_TIMEOUT_MS,
-    request: ({ client, headers }) =>
-      client.push.registerDevice({ payload: input.payload, headers }),
+    request: ({ client, headers }) => client.registerDevice({ payload: input.payload, headers }),
   });
 });
 
@@ -53,6 +53,7 @@ export const unregisterPushDeviceOverHttp = Effect.fn(
 }) {
   return yield* executeAuthenticatedEnvironmentHttpRequest({
     ...input,
+    group: "push",
     method: "DELETE",
     url: (httpBaseUrl) =>
       makeEnvironmentHttpApiUrlBuilder(httpBaseUrl).push.unregisterDevice({
@@ -60,7 +61,7 @@ export const unregisterPushDeviceOverHttp = Effect.fn(
       }),
     timeoutMs: input.timeoutMs ?? DEFAULT_PUSH_REGISTRATION_TIMEOUT_MS,
     request: ({ client, headers }) =>
-      client.push.unregisterDevice({ params: { deviceId: input.deviceId }, headers }),
+      client.unregisterDevice({ params: { deviceId: input.deviceId }, headers }),
   });
 });
 

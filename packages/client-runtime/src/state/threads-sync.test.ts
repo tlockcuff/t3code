@@ -11,6 +11,7 @@ import {
   type OrchestrationThread,
   type OrchestrationThreadDetailSnapshot,
   type OrchestrationThreadStreamItem,
+  SNAPSHOT_EPOCH_WILDCARD,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
@@ -428,7 +429,13 @@ describe("EnvironmentThreads", () => {
               resumeCache,
               ...(source === "disk"
                 ? { cached: BASE_THREAD }
-                : { httpSnapshot: Option.some({ snapshotSequence: 7, thread: BASE_THREAD }) }),
+                : {
+                    httpSnapshot: Option.some({
+                      snapshotSequence: 7,
+                      epoch: SNAPSHOT_EPOCH_WILDCARD,
+                      thread: BASE_THREAD,
+                    }),
+                  }),
             });
             yield* awaitThreadState(h.observed, (value) => value.status === "live");
             if (source === "HTTP") yield* TestClock.adjust("500 millis");
@@ -454,7 +461,11 @@ describe("EnvironmentThreads", () => {
       yield* Effect.scoped(
         Effect.gen(function* () {
           const h = yield* makeHarness({
-            httpSnapshot: Option.some({ snapshotSequence: 7, thread: BASE_THREAD }),
+            httpSnapshot: Option.some({
+              snapshotSequence: 7,
+              epoch: SNAPSHOT_EPOCH_WILDCARD,
+              thread: BASE_THREAD,
+            }),
             saveThread: () =>
               Effect.suspend(() => {
                 attempts += 1;
@@ -536,6 +547,7 @@ describe("EnvironmentThreads", () => {
         httpSnapshot: Option.some({
           thread: BASE_THREAD,
           snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+          epoch: SNAPSHOT_EPOCH_WILDCARD,
         }),
         resumeCache,
       }).pipe(Effect.provideService(Scope.Scope, scope));
@@ -565,6 +577,7 @@ describe("EnvironmentThreads", () => {
         {
           thread: BASE_THREAD,
           snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+          epoch: SNAPSHOT_EPOCH_WILDCARD,
         },
       ]);
     }),
@@ -621,7 +634,11 @@ describe("EnvironmentThreads", () => {
       yield* awaitThreadState(successor.observed, (value) => value.status === "live");
       yield* Deferred.succeed(
         response,
-        Option.some({ snapshotSequence: 3, thread: { ...BASE_THREAD, title: "Old disk data" } }),
+        Option.some({
+          snapshotSequence: 3,
+          epoch: SNAPSHOT_EPOCH_WILDCARD,
+          thread: { ...BASE_THREAD, title: "Old disk data" },
+        }),
       );
       const old = yield* Fiber.join(oldFiber);
       yield* awaitThreadState(old.observed, (value) => value.status === "live");

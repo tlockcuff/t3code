@@ -10,6 +10,7 @@ import {
   type OrchestrationThread,
   type OrchestrationThreadDetailSnapshot,
   type OrchestrationThreadStreamItem,
+  SNAPSHOT_EPOCH_WILDCARD,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
@@ -115,12 +116,14 @@ const BASE_THREAD: OrchestrationThread = {
 
 const WINDOWED_SNAPSHOT: OrchestrationThreadDetailSnapshot = {
   snapshotSequence: 10,
+  epoch: SNAPSHOT_EPOCH_WILDCARD,
   thread: BASE_THREAD,
   page: { beforeCursor: "cursor-1", hasMore: true, snapshotSequence: 10 },
 };
 
 const OLDER_PAGE: OrchestrationThreadDetailSnapshot = {
   snapshotSequence: 10,
+  epoch: SNAPSHOT_EPOCH_WILDCARD,
   thread: {
     ...BASE_THREAD,
     messages: [OLDER_MESSAGE],
@@ -338,7 +341,11 @@ describe("thread pagination state", () => {
     Effect.gen(function* () {
       const harness = yield* makeHarness({
         paginationCapability: false,
-        initialResponse: Option.some({ snapshotSequence: 10, thread: BASE_THREAD }),
+        initialResponse: Option.some({
+          snapshotSequence: 10,
+          epoch: SNAPSHOT_EPOCH_WILDCARD,
+          thread: BASE_THREAD,
+        }),
       });
       const state = yield* harness.awaitState((value) => Option.isSome(value.data));
       expect(Option.isNone(state.page)).toBe(true);
@@ -408,6 +415,7 @@ describe("thread pagination state", () => {
         kind: "snapshot",
         snapshot: {
           snapshotSequence: 20,
+          epoch: SNAPSHOT_EPOCH_WILDCARD,
           thread: { ...BASE_THREAD, title: "Replaced thread" },
           page: { beforeCursor: "cursor-2", hasMore: true, snapshotSequence: 20 },
         },
@@ -453,6 +461,7 @@ describe("thread pagination state", () => {
         kind: "snapshot",
         snapshot: {
           snapshotSequence: 20,
+          epoch: SNAPSHOT_EPOCH_WILDCARD,
           thread: { ...BASE_THREAD, title: "Replacement snapshot" },
           page: { beforeCursor: "cursor-2", hasMore: true, snapshotSequence: 20 },
         },
@@ -625,6 +634,7 @@ describe("thread pagination state", () => {
       // rest: the machine must discard the cache and take a full snapshot.
       const fullSnapshot: OrchestrationThreadDetailSnapshot = {
         snapshotSequence: 20,
+        epoch: SNAPSHOT_EPOCH_WILDCARD,
         thread: { ...BASE_THREAD, title: "Full reload" },
       };
       const harness = yield* makeHarness({

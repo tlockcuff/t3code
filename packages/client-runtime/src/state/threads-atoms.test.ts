@@ -9,6 +9,7 @@ import {
   type OrchestrationThread,
   type OrchestrationThreadDetailSnapshot,
   type OrchestrationThreadStreamItem,
+  SNAPSHOT_EPOCH_WILDCARD,
 } from "@t3tools/contracts";
 import { afterEach, describe, expect, it, vi } from "@effect/vitest";
 import * as Cause from "effect/Cause";
@@ -80,7 +81,11 @@ const THREAD: OrchestrationThread = {
   checkpoints: [],
   session: null,
 };
-const SNAPSHOT: OrchestrationThreadDetailSnapshot = { snapshotSequence: 7, thread: THREAD };
+const SNAPSHOT: OrchestrationThreadDetailSnapshot = {
+  snapshotSequence: 7,
+  epoch: SNAPSHOT_EPOCH_WILDCARD,
+  thread: THREAD,
+};
 
 const CONNECTED_STATE: SupervisorConnectionState = {
   ...AVAILABLE_CONNECTION_STATE,
@@ -753,7 +758,11 @@ describe("createEnvironmentThreadStateAtoms", () => {
         if (replayed) {
           yield* Queue.offer(next.events, {
             kind: "snapshot",
-            snapshot: { snapshotSequence: 9, thread: { ...THREAD, title: "Replayed" } },
+            snapshot: {
+              snapshotSequence: 9,
+              epoch: SNAPSHOT_EPOCH_WILDCARD,
+              thread: { ...THREAD, title: "Replayed" },
+            },
           });
           yield* observeState(h.registry, h.stateAtom, (state) => state.status === "synchronizing");
         }
@@ -806,7 +815,7 @@ describe("createEnvironmentThreadStateAtoms", () => {
       const latest = { ...THREAD, title: "Newer cached thread" };
       yield* Queue.offer(first.events, {
         kind: "snapshot",
-        snapshot: { snapshotSequence: 8, thread: latest },
+        snapshot: { snapshotSequence: 8, epoch: SNAPSHOT_EPOCH_WILDCARD, thread: latest },
       });
       yield* Queue.offer(first.events, { kind: "synchronized" });
       yield* observeState(h.registry, h.stateAtom, (value) => value.status === "live");

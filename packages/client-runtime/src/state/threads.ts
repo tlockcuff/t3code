@@ -660,6 +660,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       // in the preserved history with no event left to remove it. The
       // epoch bump discards any older-page fetch racing this snapshot.
       yield* Ref.update(historyEpoch, (epoch) => epoch + 1);
+      // A parked response must not clear loadingOlder on a request started
+      // from the replacement snapshot's cursor.
+      yield* Ref.set(pendingOlderPage, null);
       // Advance the cursor first: `setThread` reads it to tag the persisted
       // snapshot with the sequence it reflects. Re-anchor the epoch too: a fresh
       // snapshot served after a server reset/restore carries the new epoch, and

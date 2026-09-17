@@ -7,6 +7,7 @@ import {
   type AuthSessionState,
   type OrchestrationShellSnapshot,
   type OrchestrationThreadDetailSnapshot,
+  SNAPSHOT_EPOCH_WILDCARD,
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -70,12 +71,14 @@ const SESSION = {
 const UNAUTHENTICATED_SESSION = { authenticated: false, auth: AUTH } satisfies AuthSessionState;
 const SHELL = {
   snapshotSequence: 1,
+  epoch: SNAPSHOT_EPOCH_WILDCARD,
   projects: [],
   threads: [],
   updatedAt: "2026-09-04T00:00:00.000Z",
 } satisfies OrchestrationShellSnapshot;
 const THREAD = {
   snapshotSequence: 2,
+  epoch: SNAPSHOT_EPOCH_WILDCARD,
   thread: {
     id: ThreadId.make("thread-1"),
     projectId: ProjectId.make("project-1"),

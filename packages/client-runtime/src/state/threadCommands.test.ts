@@ -8,6 +8,7 @@ import {
   ThreadId,
   type ClientOrchestrationCommand,
   type OrchestrationShellSnapshot,
+  SNAPSHOT_EPOCH_WILDCARD,
 } from "@t3tools/contracts";
 import * as Crypto from "effect/Crypto";
 import * as Deferred from "effect/Deferred";
@@ -28,6 +29,7 @@ const THREAD_ID = ThreadId.make("thread");
 const NOW = "2026-09-12T10:00:00.000Z";
 const SNAPSHOT: OrchestrationShellSnapshot = {
   snapshotSequence: 1,
+  epoch: SNAPSHOT_EPOCH_WILDCARD,
   updatedAt: NOW,
   projects: [],
   threads: [
@@ -52,6 +54,7 @@ const SNAPSHOT: OrchestrationShellSnapshot = {
       hasPendingApprovals: false,
       hasPendingUserInput: false,
       hasActionableProposedPlan: false,
+      hasRunningSubagents: false,
     },
   ],
 };
