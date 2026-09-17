@@ -51,6 +51,15 @@ export default Effect.gen(function* () {
     ON projection_thread_pull_requests(host, repository, number)
   `;
 
+  // The backfill source is a column migration 042 adds. Fork renumbering has
+  // left databases where 042 never ran under its own id, and a missing column
+  // fails the whole migration transaction rather than this one backfill. No
+  // column means no legacy links to carry over, so skip it.
+  const columns = yield* sql<{ readonly name: string }>`
+    PRAGMA table_info(projection_threads)
+  `;
+  if (!columns.some((column) => column.name === "linked_pull_request_json")) return;
+
   const legacyRows = yield* sql<LegacyLinkedThreadRow>`
     SELECT
       thread_id AS "threadId",
