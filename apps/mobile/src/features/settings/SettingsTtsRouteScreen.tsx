@@ -67,7 +67,7 @@ export function SettingsTtsRouteScreen() {
           paddingBottom: Math.max(insets.bottom, 18) + 18,
         }}
       >
-        <SettingsSection title="Speed" card>
+        <SettingsSection title="Speed">
           <FontSizeSliderRow
             icon="speaker.wave.2"
             label="Speed"
@@ -82,7 +82,7 @@ export function SettingsTtsRouteScreen() {
           />
         </SettingsSection>
 
-        <SettingsSection title="Voice" card>
+        <SettingsSection title="Voice">
           {voiceRows.map((voice) => {
             const selected = voice.uri === ttsVoiceUri;
             return (

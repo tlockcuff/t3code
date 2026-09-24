@@ -73,6 +73,7 @@ import Migration0058 from "./Migrations/058_RepairCollidedProjectionMigrations.t
 import Migration0059 from "./Migrations/059_RepairProjectionThreadMessageContext.ts";
 import Migration0060 from "./Migrations/060_ProjectionThreadTitleState.ts";
 import Migration0061 from "./Migrations/061_RepairCollidedAuthAndThreadColumns.ts";
+import Migration0062 from "./Migrations/062_PullRequestFilesViewed.ts";
 
 /**
  * Migration loader with all migrations defined inline.
@@ -155,6 +156,8 @@ const migrationEntries = [
   // Replays 41-44, which 058 missed: the fork renumbering shifted those IDs
   // too, so their columns never landed and the read model queried them.
   [61, "RepairCollidedAuthAndThreadColumns", Migration0061],
+  // Upstream's 053_PullRequestFilesViewed, renumbered because the fork holds 53.
+  [62, "PullRequestFilesViewed", Migration0062],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

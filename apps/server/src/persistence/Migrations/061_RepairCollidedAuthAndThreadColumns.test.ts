@@ -13,7 +13,7 @@ const columnNames = (table: string) =>
     return columns.map((column) => column.name);
   });
 
-it.layer(Layer.fresh(NodeSqliteClient.layerMemory()))(
+it.layer(Layer.fresh(NodeSqliteClient.layer({ filename: ":memory:" })))(
   "061_RepairCollidedAuthAndThreadColumns",
   (it) => {
     it.effect("restores the columns the collided 41-44 range never added", () =>

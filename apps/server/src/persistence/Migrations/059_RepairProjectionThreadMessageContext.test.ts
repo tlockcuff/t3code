@@ -8,7 +8,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { runMigrations } from "../Migrations.ts";
 import repairProjectionThreadMessageContext from "./059_RepairProjectionThreadMessageContext.ts";
 
-const layer = it.layer(Layer.mergeAll(NodeSqliteClient.layerMemory()));
+const layer = it.layer(Layer.mergeAll(NodeSqliteClient.layer({ filename: ":memory:" })));
 
 layer("059_RepairProjectionThreadMessageContext", (it) => {
   it.effect("adds context_json to databases whose ID 51 was taken by UsageLedger", () =>

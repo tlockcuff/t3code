@@ -8,7 +8,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { runMigrations } from "../Migrations.ts";
 import repairCollidedProjectionMigrations from "./058_RepairCollidedProjectionMigrations.ts";
 
-const layer = it.layer(Layer.mergeAll(NodeSqliteClient.layerMemory()));
+const layer = it.layer(Layer.mergeAll(NodeSqliteClient.layer({ filename: ":memory:" })));
 
 layer("058_RepairCollidedProjectionMigrations", (it) => {
   it.effect("repairs schemas whose migration IDs were occupied by an older sequence", () =>

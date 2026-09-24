@@ -15,13 +15,9 @@ describe("buildHomeListFilterMenu", () => {
       selectedEnvironmentId: null,
       selectedProjectKey: "environment-1:project-1",
       selectedSpace: null,
-      projectSortOrder: "updated_at",
-      threadSortOrder: "updated_at",
       onEnvironmentChange: vi.fn(),
       onProjectChange,
       onSpaceChange: vi.fn(),
-      onProjectSortOrderChange: vi.fn(),
-      onThreadSortOrderChange: vi.fn(),
     });
 
     const projectMenu = menu.items.find(
@@ -42,5 +38,44 @@ describe("buildHomeListFilterMenu", () => {
     projectMenu.items[2]?.onPress();
     expect(onProjectChange).toHaveBeenNthCalledWith(1, null);
     expect(onProjectChange).toHaveBeenNthCalledWith(2, "environment-1:project-2");
+  });
+
+  it("shows a Space submenu only when a project carries a space label", () => {
+    const onSpaceChange = vi.fn();
+    const baseProps = {
+      environments: [],
+      projects: [],
+      selectedEnvironmentId: null,
+      selectedProjectKey: null,
+      onEnvironmentChange: vi.fn(),
+      onProjectChange: vi.fn(),
+      onSpaceChange,
+    };
+
+    expect(
+      buildHomeListFilterMenu({ ...baseProps, spaces: [], selectedSpace: null }).items.some(
+        (item) => item.title === "Space",
+      ),
+    ).toBe(false);
+
+    const spaceMenu = buildHomeListFilterMenu({
+      ...baseProps,
+      spaces: ["personal", "work"],
+      selectedSpace: "work",
+    }).items.find((item) => item.type === "submenu" && item.title === "Space");
+    expect(spaceMenu).toMatchObject({
+      type: "submenu",
+      items: [
+        { title: "All spaces", state: "off" },
+        { title: "personal", state: "off" },
+        { title: "work", state: "on" },
+      ],
+    });
+    if (spaceMenu?.type !== "submenu") throw new Error("Expected space submenu");
+
+    spaceMenu.items[0]?.onPress();
+    spaceMenu.items[1]?.onPress();
+    expect(onSpaceChange).toHaveBeenNthCalledWith(1, null);
+    expect(onSpaceChange).toHaveBeenNthCalledWith(2, "personal");
   });
 });
