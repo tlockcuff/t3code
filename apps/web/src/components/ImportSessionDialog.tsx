@@ -27,7 +27,7 @@ import {
 import {
   Combobox,
   ComboboxEmpty,
-  ComboboxInput,
+  ComboboxSearchInput,
   ComboboxItem,
   ComboboxList,
   ComboboxPopup,
@@ -94,33 +94,15 @@ function FilterCombobox(props: {
         <ChevronDownIcon className="size-3.5 shrink-0 opacity-70" />
       </ComboboxTrigger>
       <ComboboxPopup align="start" className="w-72 min-w-0 max-w-[calc(100vw-2rem)]">
-        <div className="min-w-0 shrink-0 px-3 pt-2.5">
-          <div className="relative -translate-y-px border-b border-border/70 pb-1.5 transition-colors focus-within:border-ring">
-            <SearchIcon
-              aria-hidden="true"
-              className="pointer-events-none absolute top-1.5 left-0 size-4 shrink-0 text-muted-foreground/55"
-            />
-            <ComboboxInput
-              className="[&_input]:h-6.5 [&_input]:ps-5 [&_input]:leading-6.5"
-              inputClassName="rounded-none bg-transparent text-sm"
-              placeholder={props.searchPlaceholder}
-              showTrigger={false}
-              size="sm"
-              unstyled
-              value={props.query}
-              onChange={(event) => props.onQueryChange(event.target.value)}
-            />
-          </div>
-        </div>
+        <ComboboxSearchInput
+          placeholder={props.searchPlaceholder}
+          value={props.query}
+          onChange={(event) => props.onQueryChange(event.target.value)}
+        />
         <ComboboxEmpty>{props.emptyLabel}</ComboboxEmpty>
         <ComboboxList className="max-h-64 min-w-0 overflow-x-hidden p-1">
           {props.items.map((item) => (
-            <ComboboxItem
-              key={item}
-              value={item}
-              className="min-w-0"
-              contentClassName="w-full min-w-0 overflow-hidden"
-            >
+            <ComboboxItem key={item} value={item} className="min-w-0">
               {props.renderItem(item)}
             </ComboboxItem>
           ))}

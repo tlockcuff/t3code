@@ -907,6 +907,7 @@ describe.sequential("signRelayAgentActivityPublishProof", () => {
           scripts: [],
           createdAt: old,
           updatedAt: old,
+          space: null,
         } satisfies OrchestrationProjectShell;
         const completedTurn = {
           turnId: "turn-1" as TurnId,
@@ -937,6 +938,7 @@ describe.sequential("signRelayAgentActivityPublishProof", () => {
           hasPendingApprovals: false,
           hasPendingUserInput: false,
           hasActionableProposedPlan: false,
+          hasRunningSubagents: false,
         } satisfies OrchestrationThreadShell;
         let currentThread: OrchestrationThreadShell | null = completedThread;
         let publishes = 0;
@@ -965,6 +967,7 @@ describe.sequential("signRelayAgentActivityPublishProof", () => {
             getThreadShellById: () => Effect.sync(() => Option.fromNullishOr(currentThread)),
             getProjectShellById: () => Effect.succeed(Option.some(project)),
           } as unknown as ProjectionSnapshotQueryShape),
+          PushNotifier.layerDisabled,
         );
 
         yield* Effect.gen(function* () {

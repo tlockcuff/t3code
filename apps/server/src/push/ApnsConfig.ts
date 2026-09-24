@@ -59,10 +59,10 @@ const decodeApnsConfigFile = Schema.decodeUnknownEffect(Schema.fromJsonString(Ap
 
 // Prefer APNS_* env vars (dev-runner / CLI launches export these).
 const readSettingsFromEnv: Effect.Effect<Option.Option<ApnsSettings>> = Config.all({
-  teamId: Config.string("APNS_TEAM_ID"),
-  keyId: Config.string("APNS_KEY_ID"),
-  bundleId: Config.string("APNS_BUNDLE_ID"),
-  privateKeyPath: Config.string("APNS_PRIVATE_KEY_PATH"),
+  teamId: Config.String("APNS_TEAM_ID"),
+  keyId: Config.String("APNS_KEY_ID"),
+  bundleId: Config.String("APNS_BUNDLE_ID"),
+  privateKeyPath: Config.String("APNS_PRIVATE_KEY_PATH"),
   environment: Config.schema(ApnsEnvironment, "APNS_ENVIRONMENT"),
 }).pipe(Effect.option);
 
