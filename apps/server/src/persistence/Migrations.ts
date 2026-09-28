@@ -74,6 +74,7 @@ import Migration0059 from "./Migrations/059_RepairProjectionThreadMessageContext
 import Migration0060 from "./Migrations/060_ProjectionThreadTitleState.ts";
 import Migration0061 from "./Migrations/061_RepairCollidedAuthAndThreadColumns.ts";
 import Migration0062 from "./Migrations/062_PullRequestFilesViewed.ts";
+import Migration0063 from "./Migrations/063_ProjectionThreadsAutoSettleDisabledAt.ts";
 
 /**
  * Migration loader with all migrations defined inline.
@@ -158,6 +159,8 @@ const migrationEntries = [
   [61, "RepairCollidedAuthAndThreadColumns", Migration0061],
   // Upstream's 053_PullRequestFilesViewed, renumbered because the fork holds 53.
   [62, "PullRequestFilesViewed", Migration0062],
+  // Upstream's 054_ProjectionThreadsAutoSettleDisabledAt, renumbered because the fork holds 54.
+  [63, "ProjectionThreadsAutoSettleDisabledAt", Migration0063],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
