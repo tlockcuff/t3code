@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
+import type { SqlError } from "effect/unstable/sql/SqlError";
 import * as SqlSchema from "effect/unstable/sql/SqlSchema";
 
 import { ApnsEnvironment } from "./ApnsConfig.ts";
@@ -80,14 +81,16 @@ type UpsertPushDeviceInput = typeof UpsertPushDeviceInput.Type;
 
 const DeviceIdInput = Schema.Struct({ deviceId: Schema.String });
 
+export type DeviceTokenStoreError = SqlError | Schema.SchemaError;
+
 const b = (value: boolean) => (value ? 1 : 0);
 
 export class DeviceTokenStore extends Context.Service<
   DeviceTokenStore,
   {
-    readonly upsert: (input: UpsertPushDeviceInput) => Effect.Effect<void, unknown>;
-    readonly remove: (deviceId: string) => Effect.Effect<void, unknown>;
-    readonly list: () => Effect.Effect<ReadonlyArray<PushDevice>, unknown>;
+    readonly upsert: (input: UpsertPushDeviceInput) => Effect.Effect<void, DeviceTokenStoreError>;
+    readonly remove: (deviceId: string) => Effect.Effect<void, DeviceTokenStoreError>;
+    readonly list: () => Effect.Effect<ReadonlyArray<PushDevice>, DeviceTokenStoreError>;
   }
 >()("t3/push/DeviceTokenStore") {}
 
@@ -97,6 +100,7 @@ export class DeviceTokenStore extends Context.Service<
 export function toUpsertInput(input: {
   readonly request: RelayDeviceRegistrationRequest;
   readonly pushToken: string;
+  readonly iosMajorVersion: number;
   readonly updatedAt: string;
 }): UpsertPushDeviceInput {
   return {
@@ -106,7 +110,7 @@ export function toUpsertInput(input: {
     bundleId: input.request.bundleId ?? null,
     apsEnvironment: input.request.apsEnvironment ?? "production",
     appVersion: input.request.appVersion ?? null,
-    iosMajorVersion: input.request.iosMajorVersion,
+    iosMajorVersion: input.iosMajorVersion,
     notificationsEnabled: input.request.preferences.notificationsEnabled,
     notifyOnApproval: input.request.preferences.notifyOnApproval,
     notifyOnInput: input.request.preferences.notifyOnInput,

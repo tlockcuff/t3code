@@ -17,7 +17,7 @@ export function deriveSpaceLabels(
 ): ReadonlyArray<string> {
   const labels = new Set<string>();
   for (const project of projects) {
-    if (project.space !== null) {
+    if (project.space != null) {
       labels.add(project.space);
     }
   }

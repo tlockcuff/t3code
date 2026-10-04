@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 
 import type { RelayAgentActivityState } from "@t3tools/contracts/relay";
 
@@ -32,7 +33,7 @@ function stateWith(overrides: Partial<RelayAgentActivityState> = {}): RelayAgent
     phase: "waiting_for_approval",
     headline: "Waiting for approval",
     modelTitle: "Opus",
-    updatedAt: new Date(NOW_MS).toISOString(),
+    updatedAt: DateTime.formatIso(DateTime.makeUnsafe(NOW_MS)),
     deepLink: "/threads/env-1/thread-1",
     ...overrides,
   } as RelayAgentActivityState;
@@ -86,7 +87,7 @@ describe("notificationForDevice", () => {
   it("drops stale terminal states older than the freshness window", () => {
     const staleState = stateWith({
       phase: "completed",
-      updatedAt: new Date(NOW_MS - 5 * 60 * 1_000).toISOString(),
+      updatedAt: DateTime.formatIso(DateTime.makeUnsafe(NOW_MS - 5 * 60 * 1_000)),
     });
     expect(
       notificationForDevice({ device: baseDevice, state: staleState, nowMs: NOW_MS }),
@@ -97,7 +98,7 @@ describe("notificationForDevice", () => {
     const freshState = stateWith({
       phase: "completed",
       headline: "Done",
-      updatedAt: new Date(NOW_MS - 30 * 1_000).toISOString(),
+      updatedAt: DateTime.formatIso(DateTime.makeUnsafe(NOW_MS - 30 * 1_000)),
     });
     const notification = notificationForDevice({
       device: baseDevice,

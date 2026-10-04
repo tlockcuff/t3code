@@ -9,7 +9,6 @@ import {
   type ProviderRuntimeEvent,
   type RuntimeRequestId,
   type ThreadId,
-  type ThreadTokenUsageSnapshot,
   type TurnId,
 } from "@t3tools/contracts";
 
@@ -134,13 +133,34 @@ export function makeAcpPlanUpdatedEvent(input: {
   readonly method: string;
   readonly rawPayload: unknown;
 }): ProviderRuntimeEvent {
+  const payload =
+    input.payload.kind === "items"
+      ? {
+          plan: input.payload.plan,
+          ...(input.payload.explanation == null ? {} : { explanation: input.payload.explanation }),
+        }
+      : input.payload.kind === "removed"
+        ? { plan: [] }
+        : {
+            plan: [
+              {
+                step:
+                  input.payload.kind === "markdown"
+                    ? input.payload.markdown
+                    : input.payload.kind === "file"
+                      ? `Plan file: ${input.payload.uri}`
+                      : `[Unsupported ACP plan content: ${input.payload.contentType}]`,
+                status: "pending" as const,
+              },
+            ],
+          };
   return {
     type: "turn.plan.updated",
     ...input.stamp,
     provider: input.provider,
     threadId: input.threadId,
     turnId: input.turnId,
-    payload: input.payload,
+    payload,
     raw: {
       source: input.source,
       method: input.method,
@@ -201,36 +221,6 @@ export function makeAcpAssistantItemEvent(input: {
     payload: {
       itemType: "assistant_message",
       status: input.lifecycle === "item.completed" ? "completed" : "inProgress",
-    },
-  };
-}
-
-/**
- * ACP reports cumulative token usage for the session as it goes. The snapshot
- * is already normalized by `AcpRuntimeModel`, so this only stamps it as a
- * runtime event.
- */
-export function makeAcpTokenUsageEvent(input: {
-  readonly stamp: AcpEventStamp;
-  readonly provider: ProviderDriverKind;
-  readonly threadId: ThreadId;
-  readonly turnId: TurnId | undefined;
-  readonly usage: ThreadTokenUsageSnapshot;
-  readonly rawPayload: unknown;
-}): ProviderRuntimeEvent {
-  return {
-    type: "thread.token-usage.updated",
-    ...input.stamp,
-    provider: input.provider,
-    threadId: input.threadId,
-    turnId: input.turnId,
-    payload: {
-      usage: input.usage,
-    },
-    raw: {
-      source: "acp.jsonrpc",
-      method: "session/update",
-      payload: input.rawPayload,
     },
   };
 }

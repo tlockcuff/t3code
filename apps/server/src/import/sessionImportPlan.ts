@@ -80,22 +80,24 @@ export const resolveImportModelSelection = (input: {
 };
 
 /**
- * Builds the provider-native resume cursor.
+ * Builds the provider-native resume cursor stored on the thread's runtime row, in the shape the V2
+ * adapters read (see AgentSessionImporter).
  *
- * Claude's adapter drops a cursor whose `resume` is not a UUID, and Codex silently falls back to a
- * fresh thread when `thread/resume` cannot find the id — both failures look like a successful
- * import that quietly forgot everything, so an unusable id is rejected up front instead.
+ * Claude drops a `resume` that is not a UUID, and Codex silently falls back to a fresh thread when
+ * `thread/resume` cannot find the id. Both look like a successful import that quietly forgot
+ * everything, so an unusable id is rejected up front instead.
  */
 export const buildResumeCursor = (
   provider: ImportableProvider,
   sessionId: string,
+  threadId: string,
 ): Record<string, unknown> | null => {
   const trimmed = sessionId.trim();
   if (trimmed.length === 0) return null;
 
   if (provider === "claude") {
     if (!isUuid(trimmed)) return null;
-    return { resume: trimmed, turnCount: 0 };
+    return { threadId, resume: trimmed };
   }
 
   return { threadId: trimmed };

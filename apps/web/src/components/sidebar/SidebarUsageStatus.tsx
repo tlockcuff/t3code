@@ -7,7 +7,7 @@ import { useEffect, useMemo, useState } from "react";
 import { usePrimarySettings } from "../../hooks/useSettings";
 import { primaryServerProvidersAtom } from "../../state/server";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
-import { PROVIDER_ICON_BY_PROVIDER } from "../chat/providerIconUtils";
+import { PROVIDER_ICON_BY_PROVIDER } from "../chat/ProviderInstanceIcon";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { cn } from "~/lib/utils";
 import {

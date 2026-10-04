@@ -1,0 +1,122 @@
+import { assert, it } from "@effect/vitest";
+import { EventId, ProjectId, ProviderInstanceId } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as SqlClient from "effect/unstable/sql/SqlClient";
+
+import { SqlitePersistenceMemory } from "../persistence/Layers/Sqlite.ts";
+import * as ProjectStore from "./ProjectStore.ts";
+
+it.layer(ProjectStore.layer.pipe(Layer.provideMerge(SqlitePersistenceMemory)))(
+  "ProjectStoreV2",
+  (it) => {
+    it.effect("stores a model selection without options as JSON without an options key", () =>
+      Effect.gen(function* () {
+        const projects = yield* ProjectStore.ProjectStoreV2;
+        const sql = yield* SqlClient.SqlClient;
+        const projectId = ProjectId.make("project-null-options");
+        const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+        yield* projects.apply({
+          sequence: 1,
+          eventId: EventId.make("event-null-options"),
+          aggregateKind: "project",
+          aggregateId: projectId,
+          occurredAt: "2026-03-24T00:00:00.000Z",
+          commandId: null,
+          causationEventId: null,
+          correlationId: null,
+          metadata: {},
+          type: "project.created",
+          payload: {
+            projectId,
+            title: "Null options project",
+            workspaceRoot: "/tmp/project-null-options",
+            defaultModelSelection: modelSelection,
+            scripts: [],
+            createdAt: "2026-03-24T00:00:00.000Z",
+            updatedAt: "2026-03-24T00:00:00.000Z",
+          },
+        });
+
+        const rows = yield* sql<{ readonly defaultModelSelection: string | null }>`
+          SELECT default_model_selection_json AS "defaultModelSelection"
+          FROM projection_projects
+          WHERE project_id = ${projectId}
+        `;
+        // @effect-diagnostics-next-line preferSchemaOverJson:off
+        assert.strictEqual(rows[0]?.defaultModelSelection, JSON.stringify(modelSelection));
+        assert.deepStrictEqual(
+          Option.getOrNull(yield* projects.get(projectId))?.defaultModelSelection,
+          modelSelection,
+        );
+      }),
+    );
+
+    it.effect("applies, clears, and preserves the project space", () =>
+      Effect.gen(function* () {
+        const projects = yield* ProjectStore.ProjectStoreV2;
+        const projectId = ProjectId.make("project-space");
+        const event = {
+          eventId: EventId.make("event-space"),
+          aggregateKind: "project",
+          aggregateId: projectId,
+          occurredAt: "2026-03-24T00:00:00.000Z",
+          commandId: null,
+          causationEventId: null,
+          correlationId: null,
+          metadata: {},
+        } as const;
+        yield* projects.apply({
+          ...event,
+          sequence: 1,
+          type: "project.created",
+          payload: {
+            projectId,
+            title: "Space project",
+            workspaceRoot: "/tmp/project-space",
+            defaultModelSelection: null,
+            scripts: [],
+            createdAt: "2026-03-24T00:00:00.000Z",
+            updatedAt: "2026-03-24T00:00:00.000Z",
+          },
+        });
+        assert.isNull(Option.getOrNull(yield* projects.getShell(projectId))?.space);
+
+        const update = (sequence: number, payload: { title?: string; space?: string | null }) =>
+          projects.apply({
+            ...event,
+            sequence,
+            type: "project.meta-updated",
+            payload: { projectId, ...payload, updatedAt: "2026-03-24T00:00:01.000Z" },
+          });
+        yield* update(2, { space: "Work" });
+        assert.equal(Option.getOrNull(yield* projects.getShell(projectId))?.space, "Work");
+        yield* update(3, { title: "Renamed" });
+        assert.equal(Option.getOrNull(yield* projects.get(projectId))?.space, "Work");
+        yield* update(4, { space: null });
+        assert.isNull(Option.getOrNull(yield* projects.get(projectId))?.space);
+      }),
+    );
+
+    it.effect("reads a space a legacy v1 row already carried", () =>
+      Effect.gen(function* () {
+        const projects = yield* ProjectStore.ProjectStoreV2;
+        const sql = yield* SqlClient.SqlClient;
+        const projectId = ProjectId.make("project-legacy-space");
+        // v1 fork builds wrote projection_projects directly; v2 reads the same
+        // table in the statev2 copy, so the label carries over without import.
+        yield* sql`
+          INSERT INTO projection_projects (
+            project_id, title, workspace_root, default_model_selection_json,
+            scripts_json, space, created_at, updated_at, deleted_at
+          ) VALUES (
+            ${projectId}, 'Legacy', '/tmp/project-legacy-space', NULL,
+            '[]', 'Personal', '2026-03-24T00:00:00.000Z', '2026-03-24T00:00:00.000Z', NULL
+          )
+        `;
+        assert.equal(Option.getOrNull(yield* projects.getShell(projectId))?.space, "Personal");
+      }),
+    );
+  },
+);

@@ -14,25 +14,25 @@ const CLAUDE_SESSION = "11111111-2222-3333-4444-555555555555";
 
 describe("buildResumeCursor", () => {
   it("builds a Claude cursor the adapter will accept", () => {
-    expect(buildResumeCursor("claude", CLAUDE_SESSION)).toEqual({
+    expect(buildResumeCursor("claude", CLAUDE_SESSION, "thread-1")).toEqual({
+      threadId: "thread-1",
       resume: CLAUDE_SESSION,
-      turnCount: 0,
     });
   });
 
   it("rejects a non-UUID Claude session id, which the adapter would silently discard", () => {
-    expect(buildResumeCursor("claude", "not-a-uuid")).toBeNull();
+    expect(buildResumeCursor("claude", "not-a-uuid", "thread-1")).toBeNull();
   });
 
   it("builds a Codex cursor keyed by thread id", () => {
-    expect(buildResumeCursor("codex", "019efc85-b7b4-7ff0-ad84-58233e60475f")).toEqual({
+    expect(buildResumeCursor("codex", "019efc85-b7b4-7ff0-ad84-58233e60475f", "thread-1")).toEqual({
       threadId: "019efc85-b7b4-7ff0-ad84-58233e60475f",
     });
   });
 
   it("rejects a blank session id for either provider", () => {
-    expect(buildResumeCursor("codex", "   ")).toBeNull();
-    expect(buildResumeCursor("claude", "")).toBeNull();
+    expect(buildResumeCursor("codex", "   ", "thread-1")).toBeNull();
+    expect(buildResumeCursor("claude", "", "thread-1")).toBeNull();
   });
 });
 

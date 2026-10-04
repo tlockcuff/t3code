@@ -11,7 +11,8 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import type { ClientSettings, NotificationSound } from "@t3tools/contracts/settings";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { type AgentAwarenessPhase, projectThreadAwareness } from "@t3tools/shared/agentAwareness";
+import type { AgentAwarenessPhase } from "@t3tools/shared/agentAwareness";
+import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 
 /** Phases worth pulling the user back to the app for. */
 export type NotifiablePhase = "completed" | "failed" | "waiting_for_approval" | "waiting_for_input";
@@ -33,7 +34,6 @@ export interface AgentNotification {
   readonly phase: NotifiablePhase;
   readonly title: string;
   readonly body: string;
-  readonly deepLink: string;
 }
 
 /** Phase snapshot per thread, keyed by `${environmentId}::${threadId}`. */
@@ -64,8 +64,69 @@ export function isPhaseEnabled(
   }
 }
 
+export type NotificationThread = Pick<
+  EnvironmentThreadShell,
+  | "environmentId"
+  | "id"
+  | "projectId"
+  | "title"
+  | "lineage"
+  | "hasPendingApprovals"
+  | "hasPendingUserInput"
+  | "runtime"
+  | "latestRun"
+  | "pendingBackgroundTasks"
+>;
+
+/**
+ * Phase of a root thread from its v2 shell. Mirrors `projectThreadAwarenessV2`
+ * (relay and mobile push) so every channel agrees on when a run is done.
+ * Subagent threads report through their parent and never notify on their own.
+ */
+export function resolveThreadNotificationPhase(
+  thread: Omit<NotificationThread, "environmentId" | "id" | "projectId" | "title">,
+): AgentAwarenessPhase | null {
+  if (thread.lineage.relationshipToParent === "subagent") return null;
+  if (thread.hasPendingUserInput) return "waiting_for_input";
+  if (thread.hasPendingApprovals) return "waiting_for_approval";
+  const runtimeStatus = thread.runtime?.status ?? "idle";
+  const status = runtimeStatus === "idle" ? (thread.latestRun?.status ?? "idle") : runtimeStatus;
+  switch (status) {
+    case "preparing":
+    case "starting":
+      return "starting";
+    case "running":
+    case "waiting":
+      return "running";
+    case "completed":
+      // Work that will wake the agent keeps the run going; a dev server does not.
+      return backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks) ? "running" : "completed";
+    case "failed":
+      return "failed";
+    case "idle":
+    case "queued":
+    case "interrupted":
+    case "cancelled":
+    case "rolled_back":
+      return null;
+  }
+}
+
+function headlineForPhase(phase: NotifiablePhase): string {
+  switch (phase) {
+    case "completed":
+      return "Agent finished";
+    case "failed":
+      return "Agent failed";
+    case "waiting_for_approval":
+      return "Approval needed";
+    case "waiting_for_input":
+      return "Waiting for input";
+  }
+}
+
 export interface ResolveAgentNotificationsInput {
-  readonly threads: ReadonlyArray<EnvironmentThreadShell>;
+  readonly threads: ReadonlyArray<NotificationThread>;
   readonly projectTitlesByRef: ReadonlyMap<string, string>;
   readonly previousPhases: ThreadPhaseMap;
   readonly settings: NotificationTriggerSettings;
@@ -109,17 +170,13 @@ export function resolveAgentNotifications(
   for (const thread of input.threads) {
     const projectTitle =
       input.projectTitlesByRef.get(projectRefKey(thread.environmentId, thread.projectId)) ?? "";
-    const awareness = projectThreadAwareness({
-      environmentId: thread.environmentId,
-      project: { title: projectTitle },
-      thread,
-    });
-    if (!awareness) {
+    const phase = resolveThreadNotificationPhase(thread);
+    if (phase === null) {
       continue;
     }
 
     const key = threadPhaseKey(thread.environmentId, thread.id);
-    nextPhases.set(key, awareness.phase);
+    nextPhases.set(key, phase);
 
     if (!input.seeded) {
       continue;
@@ -127,26 +184,25 @@ export function resolveAgentNotifications(
     if (input.appFocused) {
       continue;
     }
-    if (!isNotifiablePhase(awareness.phase)) {
+    if (!isNotifiablePhase(phase)) {
       continue;
     }
-    if (input.previousPhases.get(key) === awareness.phase) {
+    if (input.previousPhases.get(key) === phase) {
       continue;
     }
-    if (!isPhaseEnabled(awareness.phase, input.settings)) {
+    if (!isPhaseEnabled(phase, input.settings)) {
       continue;
     }
 
     notifications.push({
       environmentId: thread.environmentId,
       threadId: thread.id,
-      phase: awareness.phase,
-      title: awareness.headline,
+      phase,
+      title: headlineForPhase(phase),
       body: buildNotificationBody({
-        threadTitle: awareness.threadTitle,
+        threadTitle: thread.title,
         projectTitle,
       }),
-      deepLink: awareness.deepLink,
     });
   }
 

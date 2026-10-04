@@ -1,11 +1,11 @@
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildProjectTitleMap,
   isPhaseEnabled,
   resolveAgentNotifications,
+  type NotificationThread,
   type NotificationTriggerSettings,
   type ThreadPhaseMap,
   threadPhaseKey,
@@ -21,41 +21,41 @@ const ALL_TRIGGERS: NotificationTriggerSettings = {
   notifyOnFailure: true,
 };
 
-/**
- * Minimal thread shell. `projectThreadAwareness` only reads the fields listed
- * in its input type, so the rest is cast rather than faithfully constructed.
- */
+type RunStatus = NonNullable<NotificationThread["latestRun"]>["status"];
+
 const thread = (input: {
   readonly id?: string;
-  readonly sessionStatus?: string | null;
-  readonly turnState?: string | null;
-  readonly completedAt?: string | null;
+  readonly runtimeStatus?: RunStatus | "idle";
+  readonly runStatus?: RunStatus | null;
   readonly hasPendingApprovals?: boolean;
   readonly hasPendingUserInput?: boolean;
-}): EnvironmentThreadShell =>
+  readonly backgroundTaskKinds?: ReadonlyArray<"command" | "subagent">;
+  readonly subagent?: boolean;
+}): NotificationThread =>
   ({
     environmentId: ENV,
     id: (input.id ?? THREAD) as ThreadId,
     projectId: "project-1",
     title: "Refactor the parser",
-    modelSelection: { model: "gpt-5" },
-    updatedAt: "2026-07-13T00:00:00.000Z",
+    lineage: { relationshipToParent: input.subagent ? "subagent" : null },
     hasPendingApprovals: input.hasPendingApprovals ?? false,
     hasPendingUserInput: input.hasPendingUserInput ?? false,
-    session:
-      input.sessionStatus === undefined || input.sessionStatus === null
+    runtime: { status: input.runtimeStatus ?? "idle" },
+    latestRun:
+      input.runStatus === undefined || input.runStatus === null
         ? null
-        : { status: input.sessionStatus, providerName: "codex", lastError: null },
-    latestTurn:
-      input.turnState === undefined || input.turnState === null
-        ? null
-        : { state: input.turnState, completedAt: input.completedAt ?? null },
-  }) as unknown as EnvironmentThreadShell;
+        : { status: input.runStatus },
+    pendingBackgroundTasks: (input.backgroundTaskKinds ?? []).map((kind, index) => ({
+      taskId: `task-${index}`,
+      description: "work",
+      kind,
+    })),
+  }) as unknown as NotificationThread;
 
 const PROJECT_TITLES = new Map([[`${ENV}::project-1`, "t3code"]]);
 
 const resolve = (input: {
-  readonly threads: ReadonlyArray<EnvironmentThreadShell>;
+  readonly threads: ReadonlyArray<NotificationThread>;
   readonly previousPhases?: ThreadPhaseMap;
   readonly settings?: NotificationTriggerSettings;
   readonly appFocused?: boolean;
@@ -74,7 +74,7 @@ describe("resolveAgentNotifications", () => {
   it("notifies on the edge into a completed turn", () => {
     const running = new Map([[threadPhaseKey(ENV, THREAD), "running" as const]]);
     const { notifications } = resolve({
-      threads: [thread({ sessionStatus: "ready", turnState: "completed" })],
+      threads: [thread({ runStatus: "completed" })],
       previousPhases: running,
     });
 
@@ -88,7 +88,7 @@ describe("resolveAgentNotifications", () => {
   it("does not re-notify while the thread stays in the same phase", () => {
     const settled = new Map([[threadPhaseKey(ENV, THREAD), "completed" as const]]);
     const { notifications } = resolve({
-      threads: [thread({ sessionStatus: "ready", turnState: "completed" })],
+      threads: [thread({ runStatus: "completed" })],
       previousPhases: settled,
     });
 
@@ -97,7 +97,7 @@ describe("resolveAgentNotifications", () => {
 
   it("stays silent on the first (seeding) pass so existing threads do not replay", () => {
     const { notifications, nextPhases } = resolve({
-      threads: [thread({ sessionStatus: "ready", turnState: "completed" })],
+      threads: [thread({ runStatus: "completed" })],
       seeded: false,
     });
 
@@ -109,7 +109,7 @@ describe("resolveAgentNotifications", () => {
   it("stays silent while the app is focused", () => {
     const running = new Map([[threadPhaseKey(ENV, THREAD), "running" as const]]);
     const { notifications, nextPhases } = resolve({
-      threads: [thread({ sessionStatus: "ready", turnState: "completed" })],
+      threads: [thread({ runStatus: "completed" })],
       previousPhases: running,
       appFocused: true,
     });
@@ -121,7 +121,7 @@ describe("resolveAgentNotifications", () => {
 
   it("does not notify for non-notifiable phases", () => {
     const { notifications } = resolve({
-      threads: [thread({ sessionStatus: "running", turnState: "running" })],
+      threads: [thread({ runtimeStatus: "running", runStatus: "running" })],
     });
 
     expect(notifications).toEqual([]);
@@ -132,30 +132,59 @@ describe("resolveAgentNotifications", () => {
 
     expect(
       resolve({
-        threads: [thread({ sessionStatus: "running", hasPendingApprovals: true })],
+        threads: [thread({ runtimeStatus: "running", hasPendingApprovals: true })],
         previousPhases: running,
       }).notifications[0]?.phase,
     ).toBe("waiting_for_approval");
 
     expect(
       resolve({
-        threads: [thread({ sessionStatus: "running", hasPendingUserInput: true })],
+        threads: [thread({ runtimeStatus: "running", hasPendingUserInput: true })],
         previousPhases: running,
       }).notifications[0]?.phase,
     ).toBe("waiting_for_input");
 
     expect(
       resolve({
-        threads: [thread({ sessionStatus: "error" })],
+        threads: [thread({ runStatus: "failed" })],
         previousPhases: running,
       }).notifications[0]?.phase,
     ).toBe("failed");
   });
 
+  it("holds completion while a subagent is still working, but not for a dev server", () => {
+    const running = new Map([[threadPhaseKey(ENV, THREAD), "running" as const]]);
+
+    expect(
+      resolve({
+        threads: [thread({ runStatus: "completed", backgroundTaskKinds: ["subagent"] })],
+        previousPhases: running,
+      }).notifications,
+    ).toEqual([]);
+
+    expect(
+      resolve({
+        threads: [thread({ runStatus: "completed", backgroundTaskKinds: ["command"] })],
+        previousPhases: running,
+      }).notifications[0]?.phase,
+    ).toBe("completed");
+  });
+
+  it("never notifies for subagent threads", () => {
+    const running = new Map([[threadPhaseKey(ENV, THREAD), "running" as const]]);
+    const { notifications, nextPhases } = resolve({
+      threads: [thread({ runStatus: "completed", subagent: true })],
+      previousPhases: running,
+    });
+
+    expect(notifications).toEqual([]);
+    expect(nextPhases.size).toBe(0);
+  });
+
   it("respects per-trigger toggles", () => {
     const running = new Map([[threadPhaseKey(ENV, THREAD), "running" as const]]);
     const { notifications } = resolve({
-      threads: [thread({ sessionStatus: "ready", turnState: "completed" })],
+      threads: [thread({ runStatus: "completed" })],
       previousPhases: running,
       settings: { ...ALL_TRIGGERS, notifyOnCompletion: false },
     });
@@ -170,8 +199,8 @@ describe("resolveAgentNotifications", () => {
     ]);
     const { notifications } = resolve({
       threads: [
-        thread({ id: "a", sessionStatus: "ready", turnState: "completed" }),
-        thread({ id: "b", sessionStatus: "ready", turnState: "completed" }),
+        thread({ id: "a", runStatus: "completed" }),
+        thread({ id: "b", runStatus: "completed" }),
       ],
       previousPhases: previous,
     });
@@ -183,7 +212,7 @@ describe("resolveAgentNotifications", () => {
   it("falls back to the thread title alone when the project is unknown", () => {
     const running = new Map([[threadPhaseKey(ENV, THREAD), "running" as const]]);
     const { notifications } = resolveAgentNotifications({
-      threads: [thread({ sessionStatus: "ready", turnState: "completed" })],
+      threads: [thread({ runStatus: "completed" })],
       projectTitlesByRef: new Map(),
       previousPhases: running,
       settings: ALL_TRIGGERS,

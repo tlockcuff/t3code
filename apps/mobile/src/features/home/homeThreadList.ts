@@ -57,9 +57,7 @@ export function collectHomeSpaces(
   projects: ReadonlyArray<EnvironmentProject>,
 ): ReadonlyArray<string> {
   return Arr.sort(
-    Array.from(
-      new Set(projects.flatMap((project) => (project.space === null ? [] : [project.space]))),
-    ),
+    Array.from(new Set(projects.flatMap((project) => (project.space ? [project.space] : [])))),
     Order.String,
   );
 }

@@ -143,15 +143,18 @@ describe("buildGrokModelsFromSessionModelState", () => {
       ["grok-4.6", true],
       ["grok-4.5", false],
     ]);
-    expect(models[0]?.capabilities?.optionDescriptors).toHaveLength(1);
+    expect(models[0]?.capabilities?.optionDescriptors?.map((option) => option.id)).toEqual([
+      "reasoningEffort",
+      "fastMode",
+    ]);
   });
 });
 
 describe("buildGrokModelCapabilities", () => {
   it("preserves ACP-provided reasoning labels and the active default", () => {
     const capabilities = buildGrokModelCapabilities({
-      modelId: "grok-4.6",
-      name: "Grok 4.6",
+      modelId: "grok-4.5",
+      name: "Grok 4.5",
       _meta: {
         supportsReasoningEffort: true,
         reasoningEffort: "xhigh",
@@ -182,8 +185,8 @@ describe("buildGrokModelCapabilities", () => {
 
   it("uses raw ACP values when option labels are omitted", () => {
     const capabilities = buildGrokModelCapabilities({
-      modelId: "grok-4.6",
-      name: "Grok 4.6",
+      modelId: "grok-4.5",
+      name: "Grok 4.5",
       _meta: {
         supportsReasoningEffort: true,
         reasoningEffort: "xhigh",
@@ -207,8 +210,8 @@ describe("buildGrokModelCapabilities", () => {
 
   it("keeps ACP current effort separate from its collapsed advertised default", () => {
     const capabilities = buildGrokModelCapabilities({
-      modelId: "grok-4.6",
-      name: "Grok 4.6",
+      modelId: "grok-4.5",
+      name: "Grok 4.5",
       _meta: {
         supportsReasoningEffort: true,
         reasoningEffort: "medium",
@@ -237,8 +240,8 @@ describe("buildGrokModelCapabilities", () => {
 
   it("preserves ACP descriptions and falls back from invalid values to valid ids", () => {
     const capabilities = buildGrokModelCapabilities({
-      modelId: "grok-4.6",
-      name: "Grok 4.6",
+      modelId: "grok-4.5",
+      name: "Grok 4.5",
       _meta: {
         supportsReasoningEffort: true,
         reasoningEffort: "high",
@@ -275,8 +278,8 @@ describe("buildGrokModelCapabilities", () => {
 
   it("accepts an advertised ACP menu when the support flag is omitted", () => {
     const capabilities = buildGrokModelCapabilities({
-      modelId: "grok-4.6",
-      name: "Grok 4.6",
+      modelId: "grok-4.5",
+      name: "Grok 4.5",
       _meta: {
         reasoningEffort: "high",
         reasoningEfforts: [{ value: "high", label: "High Effort", default: true }],
@@ -288,8 +291,8 @@ describe("buildGrokModelCapabilities", () => {
 
   it("honors an explicit ACP opt-out even when a menu is present", () => {
     const capabilities = buildGrokModelCapabilities({
-      modelId: "grok-4.6",
-      name: "Grok 4.6",
+      modelId: "grok-4.5",
+      name: "Grok 4.5",
       _meta: {
         supportsReasoningEffort: false,
         reasoningEfforts: [{ value: "high", label: "High Effort", default: true }],
@@ -302,10 +305,23 @@ describe("buildGrokModelCapabilities", () => {
   it("does not synthesize a reasoning menu when ACP omits it", () => {
     expect(
       buildGrokModelCapabilities({
-        modelId: "grok-4.6",
-        name: "Grok 4.6",
+        modelId: "grok-4.5",
+        name: "Grok 4.5",
         _meta: { supportsReasoningEffort: true, reasoningEffort: "xhigh" },
       }).optionDescriptors,
+    ).toEqual([]);
+  });
+
+  it("offers Fast Mode only on Grok 4.6 models", () => {
+    expect(
+      buildGrokModelCapabilities({ modelId: "grok-4.6", name: "Grok 4.6" }).optionDescriptors,
+    ).toEqual([{ id: "fastMode", label: "Fast Mode", type: "boolean" }]);
+    expect(
+      buildGrokModelCapabilities({ modelId: "grok-build", name: "Grok Build 4.6" })
+        .optionDescriptors,
+    ).toHaveLength(1);
+    expect(
+      buildGrokModelCapabilities({ modelId: "grok-4.5", name: "Grok 4.5" }).optionDescriptors,
     ).toEqual([]);
   });
 
@@ -455,7 +471,7 @@ it.layer(NodeServices.layer)("checkGrokProviderStatus", (it) => {
       expect(snapshot.models[0]?.isDefault).toBe(true);
       expect(
         snapshot.models[0]?.capabilities?.optionDescriptors?.map((option) => option.id) ?? [],
-      ).toEqual(["reasoningEffort"]);
+      ).toEqual(["reasoningEffort", "fastMode"]);
     }),
   );
 

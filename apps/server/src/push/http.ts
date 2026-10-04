@@ -28,8 +28,9 @@ export const pushHttpApiLayer = HttpApiBuilder.group(
           yield* requireEnvironmentScope(AuthOrchestrationOperateScope);
           const request = args.payload;
 
-          if (!request.pushToken) {
-            yield* Effect.logInfo("push device registration removed (no token)", {
+          // Self-hosted push speaks APNs only, so Android installs register nothing here.
+          if (!request.pushToken || request.iosMajorVersion === undefined) {
+            yield* Effect.logInfo("push device registration removed (no APNs token)", {
               deviceId: request.deviceId,
             });
             yield* store
@@ -44,6 +45,7 @@ export const pushHttpApiLayer = HttpApiBuilder.group(
               toUpsertInput({
                 request,
                 pushToken: request.pushToken,
+                iosMajorVersion: request.iosMajorVersion,
                 updatedAt: DateTime.formatIso(now),
               }),
             )

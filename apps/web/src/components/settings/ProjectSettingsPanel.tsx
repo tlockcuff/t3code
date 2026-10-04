@@ -7,7 +7,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { AsyncResult } from "effect/unstable/reactivity";
-import { type EnvironmentId, type ProjectIconOverride } from "@t3tools/contracts";
+import { type EnvironmentId, type ProjectIconOverride, type ThreadId } from "@t3tools/contracts";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import * as Cause from "effect/Cause";
 import { InfoIcon, Trash2Icon } from "lucide-react";
@@ -16,6 +16,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { releaseProjectDraftUploads } from "../../lib/composerDraftUploads";
 import { readLocalApi } from "../../localApi";
+import { buildThreadRouteParams } from "../../threadRoutes";
 import {
   type SidebarProjectGroupMember,
   type SidebarProjectSnapshot,
@@ -24,6 +25,7 @@ import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environmen
 import { useThreadShells } from "../../state/entities";
 import { projectEnvironment } from "../../state/projects";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { ImportSessionDialog } from "../ImportSessionDialog";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { Alert, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
@@ -212,6 +214,7 @@ function ProjectDetail({
         title: string;
         faviconPath: string | null;
         projectIcon: ProjectIconOverride | null;
+        space: string | null;
       }>,
       failureTitle: string,
     ): Promise<AtomCommandResult<void, unknown>> => {
@@ -271,6 +274,30 @@ function ProjectDetail({
       await updateAllMembers({ title }, "Failed to rename project");
     },
     [group.memberProjects, updateAllMembers],
+  );
+
+  // Space is a free-form label; the sidebar's space switcher lists every label in use.
+  const setGroupSpace = useCallback(
+    async (nextSpace: string) => {
+      const space = nextSpace.trim() || null;
+      if (group.memberProjects.every((member) => (member.space ?? null) === space)) return;
+      await updateAllMembers({ space }, "Failed to update project space");
+    },
+    [group.memberProjects, updateAllMembers],
+  );
+
+  // ----- session import -----
+  const [importDialogOpen, setImportDialogOpen] = useState(false);
+  const importProviders = environmentById.get(representative.environmentId)?.serverConfig
+    ?.providers;
+  const openImportedThread = useCallback(
+    (environmentId: EnvironmentId, threadId: ThreadId) => {
+      void navigate({
+        to: "/$environmentId/$threadId",
+        params: buildThreadRouteParams(scopeThreadRef(environmentId, threadId)),
+      });
+    },
+    [navigate],
   );
 
   // ----- project icon -----
@@ -441,6 +468,24 @@ function ProjectDetail({
             }
           />
           <SettingsRow
+            title="Space"
+            description="Groups this project under a label. Pick a space in the sidebar header to show only its projects."
+            control={
+              <Input
+                key={`${group.projectKey}:space:${representative.space ?? ""}`}
+                size="sm"
+                className="w-full sm:w-64"
+                aria-label="Project space"
+                placeholder="None"
+                defaultValue={representative.space ?? ""}
+                onBlur={(event) => void setGroupSpace(event.currentTarget.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") event.currentTarget.blur();
+                }}
+              />
+            }
+          />
+          <SettingsRow
             title="Project icon"
             description={
               projectIcon?.kind === "lucide"
@@ -488,7 +533,35 @@ function ProjectDetail({
               </div>
             }
           />
+          {importProviders ? (
+            <SettingsRow
+              title="Import session"
+              description="Continue an existing Claude or Codex session from this machine as a thread in this project."
+              control={
+                <Button
+                  size="sm"
+                  variant="outline"
+                  type="button"
+                  onClick={() => setImportDialogOpen(true)}
+                >
+                  Import session
+                </Button>
+              }
+            />
+          ) : null}
         </SettingsSection>
+        {importProviders ? (
+          <ImportSessionDialog
+            open={importDialogOpen}
+            onOpenChange={setImportDialogOpen}
+            environmentId={representative.environmentId}
+            projectId={representative.id}
+            projectName={group.displayName}
+            projectRoot={representative.workspaceRoot}
+            providers={importProviders}
+            onImported={openImportedThread}
+          />
+        ) : null}
         <ProjectDefaultsSettings category="project" />
         <ProjectActionsSettings />
         {hasMultipleCheckouts ? checkoutChoices : null}

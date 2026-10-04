@@ -10,6 +10,9 @@
 
 import * as Migrator from "effect/unstable/sql/Migrator";
 import * as Effect from "effect/Effect";
+import * as SqlClient from "effect/unstable/sql/SqlClient";
+import { reconcileV2PreviewMigration } from "./reconcileV2PreviewMigration.ts";
+import { reconcileForkMigrationLedger, runForkMigrations } from "./ForkMigrations.ts";
 
 // Import all migrations statically
 import Migration0001 from "./Migrations/001_OrchestrationEvents.ts";
@@ -63,18 +66,11 @@ import Migration0048 from "./Migrations/048_ProjectionThreadBranchPullRequest.ts
 import Migration0049 from "./Migrations/049_ProjectionThreadsActiveOrderKey.ts";
 import Migration0050 from "./Migrations/050_ProjectionThreadPullRequests.ts";
 import Migration0051 from "./Migrations/051_ProjectionThreadMessageContext.ts";
-import Migration0052 from "./Migrations/052_ProjectionContextUsageIndex.ts";
-import Migration0053 from "./Migrations/053_UsageLedger.ts";
-import Migration0054 from "./Migrations/054_PushDevices.ts";
-import Migration0055 from "./Migrations/055_ProjectionThreadHasRunningSubagents.ts";
-import Migration0056 from "./Migrations/056_ProjectionEpoch.ts";
-import Migration0057 from "./Migrations/057_ProjectionProjectsSpace.ts";
-import Migration0058 from "./Migrations/058_RepairCollidedProjectionMigrations.ts";
-import Migration0059 from "./Migrations/059_RepairProjectionThreadMessageContext.ts";
-import Migration0060 from "./Migrations/060_ProjectionThreadTitleState.ts";
-import Migration0061 from "./Migrations/061_RepairCollidedAuthAndThreadColumns.ts";
-import Migration0062 from "./Migrations/062_PullRequestFilesViewed.ts";
-import Migration0063 from "./Migrations/063_ProjectionThreadsAutoSettleDisabledAt.ts";
+import Migration0052 from "./Migrations/052_ProjectionThreadTitleState.ts";
+import Migration0053 from "./Migrations/053_PullRequestFilesViewed.ts";
+import Migration0054 from "./Migrations/054_ProjectionThreadsAutoSettleDisabledAt.ts";
+import Migration0055 from "./Migrations/055_OrchestrationV2.ts";
+import Migration0056 from "./Migrations/056_RemoveRedundantProjectionIndexes.ts";
 
 /**
  * Migration loader with all migrations defined inline.
@@ -86,7 +82,7 @@ import Migration0063 from "./Migrations/063_ProjectionThreadsAutoSettleDisabledA
  * Uses Migrator.fromRecord which parses the key format and
  * returns migrations sorted by ID.
  */
-const migrationEntries = [
+export const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
   [2, "OrchestrationCommandReceipts", Migration0002],
   [3, "CheckpointDiffBlobs", Migration0003],
@@ -138,29 +134,13 @@ const migrationEntries = [
   [49, "ProjectionThreadsActiveOrderKey", Migration0049],
   [50, "ProjectionThreadPullRequests", Migration0050],
   [51, "ProjectionThreadMessageContext", Migration0051],
-  // Fork migrations, renumbered above upstream's range each time an upstream
-  // sync reuses IDs the fork had already taken (33-40, then 50, then 51). They
-  // are re-runnable (IF NOT EXISTS / PRAGMA column guards / INSERT OR IGNORE),
-  // so databases that applied the old numbers re-run them as no-ops under the
-  // new `${id}_${name}` keys.
-  [52, "ProjectionContextUsageIndex", Migration0052],
-  [53, "UsageLedger", Migration0053],
-  [54, "PushDevices", Migration0054],
-  [55, "ProjectionThreadHasRunningSubagents", Migration0055],
-  [56, "ProjectionEpoch", Migration0056],
-  [57, "ProjectionProjectsSpace", Migration0057],
-  [58, "RepairCollidedProjectionMigrations", Migration0058],
-  [59, "RepairProjectionThreadMessageContext", Migration0059],
-  // Upstream's 052_ProjectionThreadTitleState, renumbered to 60 because the
-  // fork already holds 52, and given a column guard upstream does not need.
-  [60, "ProjectionThreadTitleState", Migration0060],
-  // Replays 41-44, which 058 missed: the fork renumbering shifted those IDs
-  // too, so their columns never landed and the read model queried them.
-  [61, "RepairCollidedAuthAndThreadColumns", Migration0061],
-  // Upstream's 053_PullRequestFilesViewed, renumbered because the fork holds 53.
-  [62, "PullRequestFilesViewed", Migration0062],
-  // Upstream's 054_ProjectionThreadsAutoSettleDisabledAt, renumbered because the fork holds 54.
-  [63, "ProjectionThreadsAutoSettleDisabledAt", Migration0063],
+  [52, "ProjectionThreadTitleState", Migration0052],
+  [53, "PullRequestFilesViewed", Migration0053],
+  [54, "ProjectionThreadsAutoSettleDisabledAt", Migration0054],
+  // Released as 53 and 54 in V2 previews; reconcileV2PreviewMigration preserves their ledger.
+  // Preserve this migration's schema. Future V2 schema changes need new migrations.
+  [55, "OrchestrationV2", Migration0055],
+  [56, "RemoveRedundantProjectionIndexes", Migration0056],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
@@ -197,10 +177,52 @@ export interface RunMigrationsOptions {
 export const runMigrations = Effect.fn("runMigrations")(function* ({
   toMigrationInclusive,
 }: RunMigrationsOptions = {}) {
-  const executedMigrations = yield* run({ loader: makeMigrationLoader(toMigrationInclusive) });
-  const migrations = executedMigrations.map(([id, name]) => `${id}_${name}`);
+  // Fork builds recorded their own migrations in this ledger up to schema 51.
+  yield* reconcileForkMigrationLedger(migrationManifest, 51);
+  const previewMigrations =
+    toMigrationInclusive === undefined || toMigrationInclusive >= 55
+      ? yield* reconcileV2PreviewMigration()
+      : [];
+  const executedMigrations = [
+    ...previewMigrations,
+    ...(yield* run({ loader: makeMigrationLoader(toMigrationInclusive) })),
+  ];
+  // Fork migrations need the full upstream schema, so they only follow a full run.
+  const forkMigrations =
+    toMigrationInclusive === undefined
+      ? (yield* runForkMigrations()).map(([id, name]) => `fork:${id}_${name}`)
+      : [];
+  const migrations = [
+    ...executedMigrations.map(([id, name]) => `${id}_${name}`),
+    ...forkMigrations,
+  ];
   yield* migrations.length === 0
     ? Effect.logDebug("Database schema is current")
     : Effect.log("Migrations ran successfully").pipe(Effect.annotateLogs({ migrations }));
+
+  // The migrator keys on migration_id: a database that recorded a different
+  // migration under a shared id (local or fork builds) keeps that id and
+  // silently skips this build's migration at it. Surface the divergence so the
+  // skipped schema change is diagnosable.
+  const sql = yield* SqlClient.SqlClient;
+  const recorded = yield* sql<{
+    readonly migration_id: number;
+    readonly name: string;
+  }>`SELECT migration_id, name FROM effect_sql_migrations`;
+  const manifestNames = new Map<number, string>(migrationEntries.map(([id, name]) => [id, name]));
+  const divergent = recorded.flatMap((row) => {
+    const expected = manifestNames.get(row.migration_id);
+    if (expected === undefined) {
+      return [`${row.migration_id}:${row.name} (unknown to this build)`];
+    }
+    return expected === row.name
+      ? []
+      : [`${row.migration_id}:${row.name} (this build: ${expected})`];
+  });
+  if (divergent.length > 0) {
+    yield* Effect.logWarning(
+      "Database migration history diverges from this build; recorded migration ids are skipped, not reconciled by name.",
+    ).pipe(Effect.annotateLogs({ divergent }));
+  }
   return executedMigrations;
 });

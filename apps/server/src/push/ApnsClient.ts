@@ -12,6 +12,8 @@ import * as ApnsProviderTokens from "./ApnsProviderTokens.ts";
 
 export { ApnsJwtEncodingError, ApnsJwtSigningError } from "./apnsJwt.ts";
 
+const encodeJsonBody = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+
 // The alert-push notification payload. Custom routing keys (environmentId,
 // threadId, deepLink) sit at the top level alongside `aps`, which is how iOS
 // surfaces them as notification `content.data` for the tap handler.
@@ -190,7 +192,7 @@ export const make = Effect.gen(function* () {
               "apns-topic": input.credentials.bundleId,
               "content-type": "application/json",
             },
-            body: JSON.stringify(input.request.payload),
+            body: encodeJsonBody(input.request.payload),
           }),
         catch: (cause) =>
           new ApnsHttpRequestError({
