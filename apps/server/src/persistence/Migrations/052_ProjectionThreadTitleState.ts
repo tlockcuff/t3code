@@ -1,5 +1,5 @@
 import * as Effect from "effect/Effect";
-import * as SqlClient from "effect/unstable/sql/SqlClient";
+import * as SqlClient from "effect/sql/SqlClient";
 
 // Fork databases ran this as 60 before the fork ledger moved out of
 // effect_sql_migrations; the column guard keeps the replay at 52 a no-op there.

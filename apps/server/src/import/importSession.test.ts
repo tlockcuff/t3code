@@ -21,7 +21,7 @@ import * as IdAllocator from "../orchestration-v2/IdAllocator.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
 import * as ProjectService from "../project/ProjectService.ts";
-import * as ProviderRegistry from "../provider/Services/ProviderRegistry.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as SessionImporter from "./importSession.ts";
 
 const SESSION_ID = "11111111-2222-3333-4444-555555555555";

@@ -29,7 +29,7 @@ import * as IdAllocator from "../orchestration-v2/IdAllocator.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
 import * as ProjectService from "../project/ProjectService.ts";
-import * as ProviderRegistry from "../provider/Services/ProviderRegistry.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { loadSessionForImport } from "./sessionDiscovery.ts";
 import {
   buildResumeCursor,

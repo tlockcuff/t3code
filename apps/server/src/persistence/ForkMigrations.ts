@@ -9,8 +9,8 @@
  * under the old shared ledger replay them here.
  */
 import * as Effect from "effect/Effect";
-import * as Migrator from "effect/unstable/sql/Migrator";
-import * as SqlClient from "effect/unstable/sql/SqlClient";
+import * as Migrator from "effect/sql/Migrator";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import UsageLedger from "./ForkMigrations/001_UsageLedger.ts";
 import PushDevices from "./ForkMigrations/002_PushDevices.ts";

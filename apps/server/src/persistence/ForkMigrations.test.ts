@@ -2,7 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as SqlClient from "effect/unstable/sql/SqlClient";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import { forkMigrationEntries } from "./ForkMigrations.ts";
 import { migrationManifest, runMigrations } from "./Migrations.ts";
@@ -66,7 +66,7 @@ describe("fork migration ledger", () => {
       const executed = yield* runMigrations();
       assert.deepStrictEqual(
         executed.map(([id]) => id),
-        [52, 53, 54, 55, 56],
+        migrationManifest.filter(([id]) => id >= 52).map(([id]) => id),
       );
       assert.deepStrictEqual(yield* ledger, migrationManifest);
       assert.strictEqual(

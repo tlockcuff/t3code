@@ -1,5 +1,5 @@
 import * as Effect from "effect/Effect";
-import * as SqlClient from "effect/unstable/sql/SqlClient";
+import * as SqlClient from "effect/sql/SqlClient";
 
 // Self-hosted APNs push: device tokens registered directly by paired mobile
 // clients, bypassing the managed relay. One row per device; re-registration

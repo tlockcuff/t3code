@@ -1,7 +1,7 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect's Crypto has no createPrivateKey or ES256 sign.
 import * as NodeCrypto from "node:crypto";
 
 import * as Effect from "effect/Effect";
-import * as Encoding from "effect/Encoding";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
@@ -99,8 +99,8 @@ export const makeApnsJwt = Effect.fn("push.apns.make_jwt")(function* (input: Apn
   );
 
   const privateKeyPem = Redacted.value(input.privateKey);
-  const header = Encoding.encodeBase64Url(headerJson);
-  const payload = Encoding.encodeBase64Url(payloadJson);
+  const header = Buffer.from(headerJson, "utf8").toString("base64url");
+  const payload = Buffer.from(payloadJson, "utf8").toString("base64url");
   const signingInput = `${header}.${payload}`;
 
   return yield* Effect.try({
@@ -113,7 +113,7 @@ export const makeApnsJwt = Effect.fn("push.apns.make_jwt")(function* (input: Apn
         key,
         dsaEncoding: "ieee-p1363",
       });
-      return `${signingInput}.${Encoding.encodeBase64Url(signature)}`;
+      return `${signingInput}.${signature.toString("base64url")}`;
     },
     catch: (cause) =>
       new ApnsJwtSigningError({

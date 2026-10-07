@@ -3,7 +3,7 @@ import {
   SESSION_IMPORT_WS_METHODS,
   USAGE_HISTORY_WS_METHODS,
 } from "@t3tools/contracts";
-import { Atom } from "effect/unstable/reactivity";
+import { Atom } from "effect/reactivity";
 
 import {
   createEnvironmentRpcCommand,

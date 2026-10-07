@@ -2,7 +2,7 @@
  * Read-aloud playback on device via expo-speech (OS voices).
  */
 import { useAtomValue } from "@effect/atom-react";
-import { AsyncResult } from "effect/unstable/reactivity";
+import { AsyncResult } from "effect/reactivity";
 import { useSyncExternalStore } from "react";
 import * as Speech from "expo-speech";
 import { VoiceQuality } from "expo-speech";
