@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { Keyboard, Modal, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { useMediaActions } from "../lib/mediaActions";
+import { useMediaActions } from "../state/mediaActions";
 import { MediaActionsMenu } from "./MediaActionsMenu";
 import {
   mediaVideoPreviewUri,
