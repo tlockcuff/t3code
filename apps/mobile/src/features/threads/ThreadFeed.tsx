@@ -129,7 +129,6 @@ import {
 } from "../../lib/videoPreviewSource";
 import { CopyTextButton } from "../../components/CopyTextButton";
 import { MessageReadAloudButton } from "../../components/MessageReadAloudButton";
-import { useReadAloudPreferences } from "../../lib/ttsPlayback";
 import { parseReviewCommentMessageSegments } from "../review/reviewCommentSelection";
 import type { ReviewDiffTheme } from "../review/shikiReviewHighlighter";
 import {
@@ -1549,7 +1548,6 @@ function renderFeedEntry(
 ) {
   const entry = info.item;
   const { markdownStyles, iconSubtleColor, userBubbleColor } = props;
-  const readAloud = useReadAloudPreferences();
 
   if (entry.type === "run-fold") {
     return (
@@ -1932,8 +1930,6 @@ function renderFeedEntry(
               <MessageReadAloudButton
                 messageId={message.id}
                 text={message.text}
-                voiceUri={readAloud.voiceUri}
-                rate={readAloud.rate}
                 tintColor={iconSubtleColor}
                 buttonSize={28}
                 iconSize={13}

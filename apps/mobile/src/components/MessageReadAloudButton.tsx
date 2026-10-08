@@ -2,18 +2,21 @@ import { memo } from "react";
 import { Pressable, type ColorValue } from "react-native";
 
 import { SymbolView } from "./AppSymbol";
-import { toggleMessageReadAloud, useTtsMessageActive } from "../lib/ttsPlayback";
+import {
+  toggleMessageReadAloud,
+  useReadAloudPreferences,
+  useTtsMessageActive,
+} from "../lib/ttsPlayback";
 
 export const MessageReadAloudButton = memo(function MessageReadAloudButton(props: {
   readonly messageId: string;
   readonly text: string;
-  readonly voiceUri: string;
-  readonly rate: number;
   readonly tintColor: ColorValue;
   readonly buttonSize?: number;
   readonly iconSize?: number;
 }) {
   const isActive = useTtsMessageActive(props.messageId);
+  const readAloud = useReadAloudPreferences();
 
   return (
     <Pressable
@@ -25,8 +28,8 @@ export const MessageReadAloudButton = memo(function MessageReadAloudButton(props
         toggleMessageReadAloud({
           messageId: props.messageId,
           markdown: props.text,
-          voiceUri: props.voiceUri,
-          rate: props.rate,
+          voiceUri: readAloud.voiceUri,
+          rate: readAloud.rate,
         })
       }
       style={({ pressed }) => ({
