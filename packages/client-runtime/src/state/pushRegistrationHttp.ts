@@ -9,10 +9,7 @@ import * as Option from "effect/Option";
 import type { PreparedConnection } from "../connection/model.ts";
 import type { RemoteEnvironmentAuthorization } from "../authorization/service.ts";
 import type { ManagedRelayDpopSigner } from "../relay/managedRelay.ts";
-import {
-  makeEnvironmentHttpApiUrlBuilder,
-  type RemoteEnvironmentRequestError,
-} from "../rpc/http.ts";
+import type { RemoteEnvironmentRequestError } from "../rpc/http.ts";
 import { executeAuthenticatedEnvironmentHttpRequest } from "./environmentHttpAuth.ts";
 
 const DEFAULT_PUSH_REGISTRATION_TIMEOUT_MS = 8_000;
@@ -36,7 +33,7 @@ export const registerPushDeviceOverHttp = Effect.fn(
     ...input,
     group: "push",
     method: "POST",
-    url: (httpBaseUrl) => makeEnvironmentHttpApiUrlBuilder(httpBaseUrl).push.registerDevice(),
+    url: (urls) => urls.registerDevice(),
     timeoutMs: input.timeoutMs ?? DEFAULT_PUSH_REGISTRATION_TIMEOUT_MS,
     request: ({ client, headers }) => client.registerDevice({ payload: input.payload, headers }),
   });
@@ -55,10 +52,7 @@ export const unregisterPushDeviceOverHttp = Effect.fn(
     ...input,
     group: "push",
     method: "DELETE",
-    url: (httpBaseUrl) =>
-      makeEnvironmentHttpApiUrlBuilder(httpBaseUrl).push.unregisterDevice({
-        params: { deviceId: input.deviceId },
-      }),
+    url: (urls) => urls.unregisterDevice({ params: { deviceId: input.deviceId } }),
     timeoutMs: input.timeoutMs ?? DEFAULT_PUSH_REGISTRATION_TIMEOUT_MS,
     request: ({ client, headers }) =>
       client.unregisterDevice({ params: { deviceId: input.deviceId }, headers }),

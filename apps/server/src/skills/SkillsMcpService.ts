@@ -4,11 +4,19 @@ import type {
   SkillEntry,
   SkillsListOutput,
 } from "@t3tools/contracts";
-import { McpConfigError, SkillsError } from "@t3tools/contracts";
+import {
+  ClaudeSettings,
+  defaultInstanceIdForDriver,
+  McpConfigError,
+  ProviderDriverKind,
+  SkillsError,
+} from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 
 import { resolveClaudeHomePath } from "../provider/Drivers/ClaudeHome.ts";
 import { ProcessRunner } from "../processRunner.ts";
@@ -60,6 +68,12 @@ export class SkillsMcpService extends Context.Service<
   }
 >()("t3/skills/SkillsMcpService") {}
 
+const decodeClaudeSettings = Schema.decodeUnknownOption(ClaudeSettings);
+const DEFAULT_CLAUDE_SETTINGS = Schema.decodeSync(ClaudeSettings)({});
+const CLAUDE_DEFAULT_INSTANCE_ID = defaultInstanceIdForDriver(
+  ProviderDriverKind.make("claudeAgent"),
+);
+
 export const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettingsService;
   const processRunner = yield* ProcessRunner;
@@ -68,7 +82,10 @@ export const make = Effect.gen(function* () {
   /** Resolve the Claude instance's HOME + binary from settings. */
   const claudeEnv = Effect.gen(function* () {
     const settings = yield* serverSettings.getSettings;
-    const claudeSettings = settings.providers.claudeAgent;
+    const claudeSettings = Option.getOrElse(
+      decodeClaudeSettings(settings.providerInstances[CLAUDE_DEFAULT_INSTANCE_ID]?.config ?? {}),
+      () => DEFAULT_CLAUDE_SETTINGS,
+    );
     const homePath = yield* resolveClaudeHomePath(claudeSettings);
     const binaryPath =
       claudeSettings.binaryPath.trim().length > 0 ? claudeSettings.binaryPath : "claude";
