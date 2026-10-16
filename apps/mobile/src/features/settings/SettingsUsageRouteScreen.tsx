@@ -4,7 +4,7 @@ import { SymbolView } from "expo-symbols";
 import { ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { AppText as Text } from "../../components/AppText";
+import { AppText as Text } from "../../components/ui/AppText";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { UsageWindowRow, useProviderUsageEntries } from "../usage/usage-shared";

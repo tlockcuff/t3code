@@ -5,8 +5,8 @@ import Animated, { runOnJS, useAnimatedStyle, useSharedValue } from "react-nativ
 
 import { formatPlaybackClock, TTS_SEEK_STEP_MS } from "@t3tools/shared/speech";
 
-import { SymbolView, type AppSymbolName } from "./AppSymbol";
-import { AppText as Text } from "./AppText";
+import { SymbolView, type AppSymbolName } from "./ui/AppSymbol";
+import { AppText as Text } from "./ui/AppText";
 import { useUniwindTheme } from "../lib/useUniwindTheme";
 import {
   getTtsPlaybackState,

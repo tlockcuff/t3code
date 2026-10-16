@@ -1,8 +1,8 @@
 import type { ReactElement } from "react";
 import { Platform, type PressableProps } from "react-native";
 
-import { ControlPillMenu } from "./ControlPill";
-import { PresentationSource } from "./NativePresentation";
+import { Menu } from "./ui/Menu";
+import { PresentationSource } from "./ui/NativePresentation";
 
 export function VideoAttachmentMenu(props: {
   readonly sourceIdentifier: string;
@@ -28,7 +28,7 @@ export function VideoAttachmentMenu(props: {
       }}
     >
       {Platform.OS === "ios" && props.onShare ? (
-        <ControlPillMenu
+        <Menu
           shouldOpenOnLongPress
           style={{ alignSelf: "flex-start" }}
           actions={[
@@ -44,7 +44,7 @@ export function VideoAttachmentMenu(props: {
           }}
         >
           {props.children}
-        </ControlPillMenu>
+        </Menu>
       ) : (
         props.children
       )}

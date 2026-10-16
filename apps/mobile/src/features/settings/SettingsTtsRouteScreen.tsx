@@ -12,14 +12,14 @@ import {
 } from "@t3tools/contracts/settings";
 import { snapTtsRate } from "@t3tools/shared/speech";
 
-import { AndroidScreenHeader } from "../../components/AndroidScreenHeader";
-import { AppText as Text } from "../../components/AppText";
-import { SymbolView } from "../../components/AppSymbol";
+import { AndroidScreenHeader } from "../../components/ui/AndroidScreenHeader";
+import { AppText as Text } from "../../components/ui/AppText";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { NativeStackScreenOptions } from "../../native/StackHeader";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { listTtsVoices, previewTts, subscribeTtsVoices } from "../../lib/ttsPlayback";
 import { mobilePreferencesAtom, updateMobilePreferencesAtom } from "../../state/preferences";
-import { FontSizeSliderRow } from "./appearance/components/FontSizeSliderRow";
+import { SliderRow } from "../../components/ui/SliderRow";
 import { SettingsSection } from "./components/SettingsSection";
 
 export function SettingsTtsRouteScreen() {
@@ -68,7 +68,7 @@ export function SettingsTtsRouteScreen() {
         }}
       >
         <SettingsSection title="Speed">
-          <FontSizeSliderRow
+          <SliderRow
             icon="speaker.wave.2"
             label="Speed"
             valueLabel={`${ttsRate.toFixed(1)}×`}
@@ -76,8 +76,8 @@ export function SettingsTtsRouteScreen() {
             max={MAX_TTS_RATE}
             step={0.1}
             value={ttsRate}
-            minIcon="minus"
-            maxIcon="plus"
+            minimumIcon="minus"
+            maximumIcon="plus"
             onChange={(value) => savePreferences({ ttsRate: snapTtsRate(value) })}
           />
         </SettingsSection>

@@ -11,8 +11,8 @@ import {
 } from "../lib/videoPreviewSource";
 import { useAssetUrlState, useRefreshAssetUrl } from "../state/assets";
 import { usePreparedConnection } from "../state/session";
-import { AppText } from "./AppText";
-import { SymbolView } from "./AppSymbol";
+import { AppText } from "./ui/AppText";
+import { SymbolView } from "./ui/AppSymbol";
 import { MediaVideoPlayer } from "./MediaVideoPlayer";
 import { MediaSourceCaption } from "./MediaSourceCaption";
 

@@ -1,7 +1,7 @@
 import { memo } from "react";
 import { Pressable, type ColorValue } from "react-native";
 
-import { SymbolView } from "./AppSymbol";
+import { SymbolView } from "./ui/AppSymbol";
 import {
   toggleMessageReadAloud,
   useReadAloudPreferences,
