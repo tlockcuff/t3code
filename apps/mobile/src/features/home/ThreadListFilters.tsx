@@ -10,8 +10,11 @@ export function ThreadListFilters(
     | "projects"
     | "selectedEnvironmentId"
     | "selectedProjectKey"
+    | "spaces"
+    | "selectedSpace"
     | "onEnvironmentChange"
     | "onProjectChange"
+    | "onSpaceChange"
   >,
 ) {
   const selectedEnvironment = props.environments.find(
@@ -55,6 +58,33 @@ export function ThreadListFilters(
           }
         }}
       />
+      {/* Only surface the Space filter once a project carries a space label. */}
+      {props.spaces.length > 0 ? (
+        <ListFilterMenu
+          label={props.selectedSpace ?? "All spaces"}
+          accessibilityLabel="Filter threads by space"
+          active={props.selectedSpace !== null}
+          actions={[
+            {
+              id: "all",
+              title: "All spaces",
+              state: props.selectedSpace === null ? "on" : "off",
+            },
+            ...props.spaces.map((space) => ({
+              id: JSON.stringify(space),
+              title: space,
+              state: space === props.selectedSpace ? ("on" as const) : ("off" as const),
+            })),
+          ]}
+          onSelect={(id) => {
+            if (id === "all") props.onSpaceChange(null);
+            else {
+              const space = props.spaces.find((candidate) => JSON.stringify(candidate) === id);
+              if (space !== undefined) props.onSpaceChange(space);
+            }
+          }}
+        />
+      ) : null}
       <ListFilterMenu
         label={selectedProject?.label ?? "All projects"}
         accessibilityLabel="Filter threads by project"
@@ -81,7 +111,9 @@ export function ThreadListFilters(
           }
         }}
       />
-      {props.selectedEnvironmentId !== null || props.selectedProjectKey !== null ? (
+      {props.selectedEnvironmentId !== null ||
+      props.selectedProjectKey !== null ||
+      props.selectedSpace !== null ? (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Reset thread filters"
@@ -89,6 +121,7 @@ export function ThreadListFilters(
           onPress={() => {
             props.onEnvironmentChange(null);
             props.onProjectChange(null);
+            props.onSpaceChange(null);
           }}
         >
           <SymbolView name="xmark.circle.fill" size={18} tintColorClassName="accent-icon-muted" />
