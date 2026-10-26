@@ -202,9 +202,13 @@ export const make = Effect.gen(function* () {
   });
 
   return DeviceTokenStore.of({
-    upsert: (input) => upsertRow(input),
-    remove: (deviceId) => deleteRow({ deviceId }),
-    list: () => listRows(undefined).pipe(Effect.map((rows) => rows.map(toPushDevice))),
+    upsert: Effect.fn("DeviceTokenStore.upsert")((input: UpsertPushDeviceInput) =>
+      upsertRow(input),
+    ),
+    remove: Effect.fn("DeviceTokenStore.remove")((deviceId: string) => deleteRow({ deviceId })),
+    list: Effect.fn("DeviceTokenStore.list")(() =>
+      listRows(undefined).pipe(Effect.map((rows) => rows.map(toPushDevice))),
+    ),
   });
 });
 

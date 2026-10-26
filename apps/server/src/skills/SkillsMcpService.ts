@@ -37,12 +37,8 @@ import {
 } from "./claudeSkills.ts";
 
 /**
- * Backing service for the Skills and MCP settings screens.
- *
- * Both features read the *Claude instance's* config, so every path is resolved
- * through `resolveClaudeHomePath(claudeSettings)` rather than `os.homedir()` —
- * `homePath` is a per-instance setting that exists specifically to keep
- * `.claude` / `.claude.json` separate between instances.
+ * Paths resolve through the Claude instance's `homePath`, not `os.homedir()`,
+ * so `.claude` / `.claude.json` stay separate between instances.
  */
 export class SkillsMcpService extends Context.Service<
   SkillsMcpService,
@@ -117,45 +113,40 @@ export const make = Effect.gen(function* () {
     } satisfies SkillsListOutput;
   });
 
-  const readSkill = (requestedPath: string) =>
-    Effect.gen(function* () {
-      const env = yield* claudeEnv;
+  const readSkill = Effect.fn("SkillsMcp.readSkill")(function* (requestedPath: string) {
+    const env = yield* claudeEnv;
 
-      // Path-traversal guard. The client echoes back a path we handed it, but
-      // that is not a reason to trust it: only files under the instance's
-      // Claude directory are readable, so neither a crafted `../../.ssh/id_rsa`
-      // nor a `.claude-evil` sibling nor a symlink out of the tree may escape.
-      // `isPathInside` realpath-resolves both sides and compares with a
-      // trailing separator — a bare `startsWith` would accept `.claude-evil`.
-      const claudeDir = path.join(env.homePath, ".claude");
-      const resolved = path.resolve(requestedPath);
+    // Untrusted path: only files under the instance's Claude dir are readable.
+    // `isPathInside` realpath-resolves and compares with a trailing separator,
+    // so `../`, symlinks, and `.claude-evil` siblings cannot escape.
+    const claudeDir = path.join(env.homePath, ".claude");
+    const resolved = path.resolve(requestedPath);
 
-      if (path.basename(resolved) !== "SKILL.md") {
-        return yield* new SkillsError({ message: "Not a SKILL.md file." });
-      }
-      if (!isPathInside(claudeDir, resolved)) {
-        return yield* new SkillsError({
-          message: "Skill path is outside the Claude directory.",
-        });
-      }
+    if (path.basename(resolved) !== "SKILL.md") {
+      return yield* new SkillsError({ message: "Not a SKILL.md file." });
+    }
+    if (!isPathInside(claudeDir, resolved)) {
+      return yield* new SkillsError({
+        message: "Skill path is outside the Claude directory.",
+      });
+    }
 
-      const content = readSkillBody(resolved);
-      if (content === null) {
-        return yield* new SkillsError({ message: "Skill could not be read." });
-      }
-      return content;
-    });
+    const content = readSkillBody(resolved);
+    if (content === null) {
+      return yield* new SkillsError({ message: "Skill could not be read." });
+    }
+    return content;
+  });
 
-  const deleteSkill = (requestedPath: string) =>
-    Effect.gen(function* () {
-      const env = yield* claudeEnv;
-      // All path validation lives in `deletePersonalSkill` — it is the single
-      // guard for a destructive operation, so it must not be bypassable here.
-      const result = deletePersonalSkill({ homePath: env.homePath, skillPath: requestedPath });
-      if (!result.ok) {
-        return yield* new SkillsError({ message: result.reason });
-      }
-    });
+  const deleteSkill = Effect.fn("SkillsMcp.deleteSkill")(function* (requestedPath: string) {
+    const env = yield* claudeEnv;
+    // All path validation lives in `deletePersonalSkill` — it is the single
+    // guard for a destructive operation, so it must not be bypassable here.
+    const result = deletePersonalSkill({ homePath: env.homePath, skillPath: requestedPath });
+    if (!result.ok) {
+      return yield* new SkillsError({ message: result.reason });
+    }
+  });
 
   const mcpEnv = claudeEnv.pipe(
     Effect.mapError((cause) => new McpConfigError({ message: cause.message })),
@@ -199,26 +190,24 @@ export const make = Effect.gen(function* () {
     } satisfies McpListOutput;
   });
 
-  const addMcp = (input: AddMcpServerInput) =>
-    Effect.gen(function* () {
-      const env = yield* mcpEnv;
-      yield* addMcpServer(env, input).pipe(
-        Effect.provideService(ProcessRunner, processRunner),
-        Effect.mapError((cause) => new McpConfigError({ message: cause.message })),
-      );
-    });
+  const addMcp = Effect.fn("SkillsMcp.addMcp")(function* (input: AddMcpServerInput) {
+    const env = yield* mcpEnv;
+    yield* addMcpServer(env, input).pipe(
+      Effect.provideService(ProcessRunner, processRunner),
+      Effect.mapError((cause) => new McpConfigError({ message: cause.message })),
+    );
+  });
 
-  const removeMcp = (input: {
+  const removeMcp = Effect.fn("SkillsMcp.removeMcp")(function* (input: {
     readonly name: string;
     readonly scope?: "local" | "user" | "project";
-  }) =>
-    Effect.gen(function* () {
-      const env = yield* mcpEnv;
-      yield* removeMcpServer(env, input).pipe(
-        Effect.provideService(ProcessRunner, processRunner),
-        Effect.mapError((cause) => new McpConfigError({ message: cause.message })),
-      );
-    });
+  }) {
+    const env = yield* mcpEnv;
+    yield* removeMcpServer(env, input).pipe(
+      Effect.provideService(ProcessRunner, processRunner),
+      Effect.mapError((cause) => new McpConfigError({ message: cause.message })),
+    );
+  });
 
   return { listSkills, readSkill, deleteSkill, listMcpServers, addMcp, removeMcp };
 });

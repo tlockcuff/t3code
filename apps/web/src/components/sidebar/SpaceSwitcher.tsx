@@ -5,6 +5,7 @@ import { useMemo } from "react";
 import { usePrimarySettings, useUpdatePrimarySettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import { useProjects } from "../../state/entities";
+import { useThreadSelectionStore } from "../../threadSelectionStore";
 import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "../ui/menu";
 
 // Sentinel radio value for "All projects" — the menu radio group needs a
@@ -36,6 +37,7 @@ export function SpaceSwitcher({ className }: { className?: string }) {
   const projects = useProjects();
   const activeSpace = usePrimarySettings((settings) => settings.activeSpace);
   const updateSettings = useUpdatePrimarySettings();
+  const clearSelection = useThreadSelectionStore((s) => s.clearSelection);
 
   const spaceLabels = useMemo(() => deriveSpaceLabels(projects), [projects]);
 
@@ -61,6 +63,8 @@ export function SpaceSwitcher({ className }: { className?: string }) {
         <MenuRadioGroup
           value={effectiveSpace ?? ALL_SPACES_VALUE}
           onValueChange={(value) => {
+            // A selection made under one Space can hold threads the next Space hides.
+            clearSelection();
             updateSettings({ activeSpace: value === ALL_SPACES_VALUE ? null : (value as string) });
           }}
         >

@@ -3,13 +3,9 @@ import type { RelayDeviceRegistrationRequest } from "@t3tools/contracts/relay";
 import type { Preferences } from "../../persistence/mobile-preferences";
 import { supportsAgentAwarenessPush } from "./capabilities";
 
-// The APNs environment is determined by how the build is SIGNED, not by the
-// app variant: a development-signed build (Xcode "Run" to a device) always gets
-// a sandbox token, a distribution-signed build gets production. By default we
-// infer it from the variant (development → sandbox, else production), but an
-// explicit `override` (from EXPO_PUBLIC_APNS_ENVIRONMENT) wins — so you can run
-// the production variant (black icon, prod bundle id) while still dev-signing to
-// your own device and correctly report the sandbox environment.
+// APNs environment follows build signing, not variant. Infer from the variant,
+// but EXPO_PUBLIC_APNS_ENVIRONMENT wins so a dev-signed production variant
+// still reports sandbox.
 export function resolveApsEnvironment(
   appVariant: unknown,
   override?: unknown,

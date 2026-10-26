@@ -408,7 +408,13 @@ function SegmentTriggers({
               className="min-w-0 truncate font-medium text-foreground"
             />
           ) : null}
-          <span className="shrink-0 font-semibold text-foreground tabular-nums">
+          <span
+            className={cn(
+              "shrink-0 font-semibold text-foreground tabular-nums",
+              // A single-account bar repeats the headline percentage.
+              !showAccountName && "redesign:hidden",
+            )}
+          >
             {displayMode === "remaining" ? remaining : 100 - remaining}%
           </span>
           {resetsIn || credits ? (

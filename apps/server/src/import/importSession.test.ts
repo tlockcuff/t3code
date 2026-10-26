@@ -1,7 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off - the session file is read by the
 // importer's synchronous transcript parser, so the fixture is written the same way.
-import * as NodeFs from "node:fs";
-import * as NodeOs from "node:os";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { expect, it } from "@effect/vitest";
@@ -13,7 +13,6 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -28,9 +27,10 @@ const SESSION_ID = "11111111-2222-3333-4444-555555555555";
 const projectId = ProjectId.make("project-import");
 const threadId = ThreadId.make("thread-import");
 const claudeInstance = ProviderInstanceId.make("claudeAgent");
+const encodeDomainEvent = Schema.encodeEffect(OrchestrationV2DomainEvent);
 
 const writeClaudeSession = () => {
-  const directory = NodeFs.mkdtempSync(NodePath.join(NodeOs.tmpdir(), "t3-session-import-"));
+  const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-session-import-"));
   const filePath = NodePath.join(directory, `${SESSION_ID}.jsonl`);
   const record = (type: "user" | "assistant", content: unknown, timestamp: string) =>
     JSON.stringify({
@@ -41,7 +41,7 @@ const writeClaudeSession = () => {
       timestamp,
       message: { role: type, content },
     });
-  NodeFs.writeFileSync(
+  NodeFS.writeFileSync(
     filePath,
     [
       record("user", "Fix the flaky test", "2026-09-01T10:00:00.000Z"),
@@ -70,8 +70,7 @@ it.effect("imports a Claude session as a resumable V2 thread", () => {
           ]),
         }),
         Layer.mock(ProjectService.ProjectService)({
-          getById: () =>
-            Effect.succeed(Option.some({ id: projectId, workspaceRoot: "/repo" } as never)),
+          getById: () => Effect.succeedSome({ id: projectId, workspaceRoot: "/repo" } as never),
         }),
         Layer.mock(ThreadManagement.ThreadManagementService)({
           getThreadShell: () => Effect.succeed(null),
@@ -110,9 +109,7 @@ it.effect("imports a Claude session as a resumable V2 thread", () => {
       "provider-thread.updated",
     ]);
     // The event store encodes every event; an invalid payload would fail there.
-    yield* Effect.forEach(events, (event) =>
-      Schema.encodeEffect(OrchestrationV2DomainEvent)(event),
-    );
+    yield* Effect.forEach(events, (event) => encodeDomainEvent(event));
     const created = events.find((event) => event.type === "thread.created");
     const providerThread = events.find((event) => event.type === "provider-thread.updated");
     expect(created?.payload).toMatchObject({

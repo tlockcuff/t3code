@@ -83,8 +83,8 @@ export const make = Effect.gen(function* () {
   const apns = yield* ApnsClient;
   const store = yield* DeviceTokenStore;
 
-  const notify: PushNotifier["Service"]["notify"] = (state) =>
-    Effect.gen(function* () {
+  const notify = Effect.fn("PushNotifier.notify")(
+    function* (state: RelayAgentActivityState) {
       // Push is opt-in: no APNs credentials means the self-hosted path is off.
       if (Option.isNone(config.credentials)) {
         return;
@@ -161,7 +161,9 @@ export const make = Effect.gen(function* () {
           }),
         { concurrency: 4, discard: true },
       );
-    }).pipe(Effect.catchCause((cause) => Effect.logWarning("push notification failed", { cause })));
+    },
+    Effect.catchCause((cause) => Effect.logWarning("push notification failed", { cause })),
+  );
 
   return PushNotifier.of({ enabled: Option.isSome(config.credentials), notify });
 });
@@ -172,5 +174,5 @@ export const layer = Layer.effect(PushNotifier, make);
 // is a no-op and enabled is false.
 export const layerDisabled = Layer.succeed(
   PushNotifier,
-  PushNotifier.of({ enabled: false, notify: () => Effect.void }),
+  PushNotifier.of({ enabled: false, notify: Effect.fn("PushNotifier.notify")(() => Effect.void) }),
 );
