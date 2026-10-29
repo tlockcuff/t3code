@@ -1,5 +1,5 @@
 import { BellIcon, Volume2Icon } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@t3tools/contracts/settings";
 
 import {
@@ -54,35 +54,33 @@ export function NotificationsSettingsSection({
 
   // Permission can change outside the app (browser site settings, macOS
   // notification settings), so re-read it when the tab regains focus.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window focus listener re-reads the OS notification permission
   useEffect(() => {
     const sync = () => setPermission(getDesktopNotificationPermission());
     window.addEventListener("focus", sync);
     return () => window.removeEventListener("focus", sync);
   }, []);
 
-  const handleDesktopToggle = useCallback(
-    async (checked: boolean) => {
-      if (!checked) {
-        updateSettings({ desktopNotificationsEnabled: false });
-        return;
-      }
+  const handleDesktopToggle = async (checked: boolean) => {
+    if (!checked) {
+      updateSettings({ desktopNotificationsEnabled: false });
+      return;
+    }
 
-      // Enabling is the user gesture the browser requires for the prompt, so
-      // request here rather than behind a separate button.
-      const next = await requestDesktopNotificationPermission();
-      setPermission(next);
-      updateSettings({ desktopNotificationsEnabled: next === "granted" });
-    },
-    [updateSettings],
-  );
+    // Enabling is the user gesture the browser requires for the prompt, so
+    // request here rather than behind a separate button.
+    const next = await requestDesktopNotificationPermission();
+    setPermission(next);
+    updateSettings({ desktopNotificationsEnabled: next === "granted" });
+  };
 
   const anyChannelEnabled =
     settings.notificationSoundEnabled || settings.desktopNotificationsEnabled;
 
   return (
     <SettingsSection
-      id="notifications"
-      title="Notifications"
+      id="notification-sounds"
+      title="Notification sounds"
       icon={<BellIcon className="size-3.5" />}
     >
       <SettingsRow

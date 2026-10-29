@@ -1,5 +1,4 @@
 import type { MenuAction } from "@react-native-menu/menu";
-import { useCallback, useMemo } from "react";
 import { NativeStackScreenOptions } from "../../native/StackHeader";
 import { ThreadListToolbar } from "./ThreadListToolbar";
 import type { HomeHeaderProps } from "./HomeHeader.types";
@@ -15,122 +14,109 @@ export function HomeHeader(props: HomeHeaderProps) {
     props.selectedEnvironmentId !== null ||
     props.selectedProjectKey !== null ||
     props.selectedSpace !== null;
-  const menuActions = useMemo<MenuAction[]>(
-    () => [
-      {
-        id: "environment",
-        title: "Environment",
-        subactions: [
-          {
-            id: "environment:all",
-            title: "All environments",
-            state: checkedMenuState(props.selectedEnvironmentId === null),
-          },
-          ...props.environments.map((environment) => ({
-            id: `environment:${environment.environmentId}`,
-            title: environment.label,
-            state: checkedMenuState(props.selectedEnvironmentId === environment.environmentId),
-          })),
-        ],
-      },
-      // Only surface the Space filter once a project carries a space label.
-      ...(props.spaces.length === 0
-        ? []
-        : ([
-            {
-              id: "space",
-              title: "Space",
-              subactions: [
-                {
-                  id: "space:all",
-                  title: "All spaces",
-                  state: checkedMenuState(props.selectedSpace === null),
-                },
-                ...props.spaces.map((space) => ({
-                  id: `space:${space}`,
-                  title: space,
-                  state: checkedMenuState(props.selectedSpace === space),
-                })),
-              ],
-            },
-          ] satisfies MenuAction[])),
-      ...(props.projects.length === 0
-        ? []
-        : ([
-            {
-              id: "project",
-              title: "Project",
-              subactions: [
-                {
-                  id: "project:all",
-                  title: "All projects",
-                  state: checkedMenuState(props.selectedProjectKey === null),
-                },
-                ...props.projects.map((project) => ({
-                  id: `project:${project.key}`,
-                  title: project.label,
-                  state: checkedMenuState(props.selectedProjectKey === project.key),
-                })),
-              ],
-            },
-          ] satisfies MenuAction[])),
-    ],
-    [
-      props.environments,
-      props.projects,
-      props.selectedEnvironmentId,
-      props.selectedProjectKey,
-      props.selectedSpace,
-      props.spaces,
-    ],
-  );
-  const handleMenuAction = useCallback(
-    (event: { nativeEvent: { event: string } }) => {
-      const id = event.nativeEvent.event;
-      if (id === "environment:all") {
-        props.onEnvironmentChange(null);
-        return;
-      }
-
-      if (id.startsWith("environment:")) {
-        const environmentId = id.slice("environment:".length);
-        const environment = props.environments.find(
-          (candidate) => candidate.environmentId === environmentId,
-        );
-        if (environment) {
-          props.onEnvironmentChange(environment.environmentId);
-        }
-        return;
-      }
-
-      if (id === "space:all") {
-        props.onSpaceChange(null);
-        return;
-      }
-
-      if (id.startsWith("space:")) {
-        const space = id.slice("space:".length);
-        if (props.spaces.includes(space)) {
-          props.onSpaceChange(space);
-        }
-        return;
-      }
-
-      if (id === "project:all") {
-        props.onProjectChange(null);
-        return;
-      }
-
-      if (id.startsWith("project:")) {
-        const projectKey = id.slice("project:".length);
-        if (props.projects.some((project) => project.key === projectKey)) {
-          props.onProjectChange(projectKey);
-        }
-        return;
-      }
+  const menuActions: MenuAction[] = [
+    {
+      id: "environment",
+      title: "Environment",
+      subactions: [
+        {
+          id: "environment:all",
+          title: "All environments",
+          state: checkedMenuState(props.selectedEnvironmentId === null),
+        },
+        ...props.environments.map((environment) => ({
+          id: `environment:${environment.environmentId}`,
+          title: environment.label,
+          state: checkedMenuState(props.selectedEnvironmentId === environment.environmentId),
+        })),
+      ],
     },
-    [props],
-  );
+    // Only surface the Space filter once a project carries a space label.
+    ...(props.spaces.length === 0
+      ? []
+      : ([
+          {
+            id: "space",
+            title: "Space",
+            subactions: [
+              {
+                id: "space:all",
+                title: "All spaces",
+                state: checkedMenuState(props.selectedSpace === null),
+              },
+              ...props.spaces.map((space) => ({
+                id: `space:${space}`,
+                title: space,
+                state: checkedMenuState(props.selectedSpace === space),
+              })),
+            ],
+          },
+        ] satisfies MenuAction[])),
+    ...(props.projects.length === 0
+      ? []
+      : ([
+          {
+            id: "project",
+            title: "Project",
+            subactions: [
+              {
+                id: "project:all",
+                title: "All projects",
+                state: checkedMenuState(props.selectedProjectKey === null),
+              },
+              ...props.projects.map((project) => ({
+                id: `project:${project.key}`,
+                title: project.label,
+                state: checkedMenuState(props.selectedProjectKey === project.key),
+              })),
+            ],
+          },
+        ] satisfies MenuAction[])),
+  ];
+  const handleMenuAction = (event: { nativeEvent: { event: string } }) => {
+    const id = event.nativeEvent.event;
+    if (id === "environment:all") {
+      props.onEnvironmentChange(null);
+      return;
+    }
+
+    if (id.startsWith("environment:")) {
+      const environmentId = id.slice("environment:".length);
+      const environment = props.environments.find(
+        (candidate) => candidate.environmentId === environmentId,
+      );
+      if (environment) {
+        props.onEnvironmentChange(environment.environmentId);
+      }
+      return;
+    }
+
+    if (id === "space:all") {
+      props.onSpaceChange(null);
+      return;
+    }
+
+    if (id.startsWith("space:")) {
+      const space = id.slice("space:".length);
+      if (props.spaces.includes(space)) {
+        props.onSpaceChange(space);
+      }
+      return;
+    }
+
+    if (id === "project:all") {
+      props.onProjectChange(null);
+      return;
+    }
+
+    if (id.startsWith("project:")) {
+      const projectKey = id.slice("project:".length);
+      if (props.projects.some((project) => project.key === projectKey)) {
+        props.onProjectChange(projectKey);
+      }
+      return;
+    }
+  };
 
   return (
     <>
