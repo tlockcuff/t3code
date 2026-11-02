@@ -62,6 +62,8 @@ export const ApplicationProjectMetaUpdatedPayload = Schema.Struct({
   // Fork: user-assigned Space label grouping projects (e.g. "work"). Null/absent = unassigned.
   space: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   scripts: Schema.optional(Schema.Array(ProjectScript)),
+  pinnedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
+  archivedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
   updatedAt: IsoDateTime,
 });
 export type ApplicationProjectMetaUpdatedPayload = typeof ApplicationProjectMetaUpdatedPayload.Type;
