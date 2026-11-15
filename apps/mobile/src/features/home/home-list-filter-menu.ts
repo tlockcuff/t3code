@@ -1,8 +1,26 @@
 import type { EnvironmentId } from "@t3tools/contracts";
+import * as Arr from "effect/Array";
+import * as Order from "effect/Order";
+
+import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
+import type { WorkspaceEnvironment } from "../../state/workspaceModel";
 
 export interface HomeListFilterMenuEnvironment {
   readonly environmentId: EnvironmentId;
   readonly label: string;
+}
+
+export function homeListFilterEnvironments(environments: ReadonlyArray<WorkspaceEnvironment>) {
+  return Arr.sort(
+    environments
+      .filter((environment) => environment.isEnabled)
+      .map((environment) => ({
+        environmentId: environment.environmentId,
+        label: environment.environmentLabel,
+        connectionState: environment.connectionState,
+      })),
+    Order.mapInput(Order.String, (environment: { readonly label: string }) => environment.label),
+  );
 }
 
 export interface HomeListFilterMenuProject {
@@ -10,26 +28,7 @@ export interface HomeListFilterMenuProject {
   readonly label: string;
 }
 
-type HomeListFilterMenuAction = {
-  readonly type: "action";
-  readonly title: string;
-  readonly subtitle?: string;
-  readonly state?: "on" | "off";
-  readonly onPress: () => void;
-};
-
-type HomeListFilterMenuSubmenu = {
-  readonly type: "submenu";
-  readonly title: string;
-  readonly items: HomeListFilterMenuAction[];
-};
-
-export interface HomeListFilterMenu {
-  readonly title: string;
-  readonly items: Array<HomeListFilterMenuAction | HomeListFilterMenuSubmenu>;
-}
-
-export function buildHomeListFilterMenu(props: {
+export function buildHomeListFilterMenuItems(props: {
   readonly environments: ReadonlyArray<HomeListFilterMenuEnvironment>;
   readonly projects: ReadonlyArray<HomeListFilterMenuProject>;
   readonly spaces: ReadonlyArray<string>;
@@ -39,50 +38,47 @@ export function buildHomeListFilterMenu(props: {
   readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
   readonly onProjectChange: (projectKey: string | null) => void;
   readonly onSpaceChange: (space: string | null) => void;
-}): HomeListFilterMenu {
-  const items: Array<HomeListFilterMenuAction | HomeListFilterMenuSubmenu> = [];
-
-  items.push({
-    type: "submenu",
-    title: "Environment",
-    items: [
-      {
-        type: "action",
-        title: "All environments",
-        subtitle: "Show threads from every environment",
-        state: props.selectedEnvironmentId === null ? "on" : "off",
-        onPress: () => props.onEnvironmentChange(null),
-      },
-      ...props.environments.map((environment) => ({
-        type: "action" as const,
-        title: environment.label,
-        state:
-          props.selectedEnvironmentId === environment.environmentId
-            ? ("on" as const)
-            : ("off" as const),
-        onPress: () => props.onEnvironmentChange(environment.environmentId),
-      })),
-    ],
-  });
+}): AppBarMenuItem[] {
+  const items: AppBarMenuItem[] = [
+    {
+      id: "environment",
+      title: "Environment",
+      items: [
+        {
+          id: "environment:all",
+          title: "All environments",
+          subtitle: "Show threads from every environment",
+          selected: props.selectedEnvironmentId === null,
+          onPress: () => props.onEnvironmentChange(null),
+        },
+        ...props.environments.map((environment) => ({
+          id: `environment:${environment.environmentId}`,
+          title: environment.label,
+          selected: props.selectedEnvironmentId === environment.environmentId,
+          onPress: () => props.onEnvironmentChange(environment.environmentId),
+        })),
+      ],
+    },
+  ];
 
   // Only surface the Space filter once a project actually carries a space
   // label, so users who don't group projects never see an empty control.
   if (props.spaces.length > 0) {
     items.push({
-      type: "submenu",
+      id: "space",
       title: "Space",
       items: [
         {
-          type: "action",
+          id: "space:all",
           title: "All spaces",
           subtitle: "Show threads from every space",
-          state: props.selectedSpace === null ? "on" : "off",
+          selected: props.selectedSpace === null,
           onPress: () => props.onSpaceChange(null),
         },
         ...props.spaces.map((space) => ({
-          type: "action" as const,
+          id: `space:${space}`,
           title: space,
-          state: props.selectedSpace === space ? ("on" as const) : ("off" as const),
+          selected: props.selectedSpace === space,
           onPress: () => props.onSpaceChange(space),
         })),
       ],
@@ -91,28 +87,25 @@ export function buildHomeListFilterMenu(props: {
 
   if (props.projects.length > 0) {
     items.push({
-      type: "submenu",
+      id: "project",
       title: "Project",
       items: [
         {
-          type: "action",
+          id: "project:all",
           title: "All projects",
           subtitle: "Show threads from every project",
-          state: props.selectedProjectKey === null ? "on" : "off",
+          selected: props.selectedProjectKey === null,
           onPress: () => props.onProjectChange(null),
         },
         ...props.projects.map((project) => ({
-          type: "action" as const,
+          id: `project:${project.key}`,
           title: project.label,
-          state: props.selectedProjectKey === project.key ? ("on" as const) : ("off" as const),
+          selected: props.selectedProjectKey === project.key,
           onPress: () => props.onProjectChange(project.key),
         })),
       ],
     });
   }
 
-  return {
-    title: "Thread list options",
-    items,
-  };
+  return items;
 }

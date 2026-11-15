@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Duration from "effect/Duration";
+import * as Schema from "effect/Schema";
 
 import { ProcessRunner } from "../processRunner.ts";
 
@@ -173,13 +174,9 @@ export function buildAddArgs(input: AddMcpServerInput): ReadonlyArray<string> {
   return args;
 }
 
-export class McpCliError extends Error {
-  readonly _tag = "McpCliError";
-  constructor(message: string) {
-    super(message);
-    this.name = "McpCliError";
-  }
-}
+export class McpCliError extends Schema.TaggedError<McpCliError>()("McpCliError", {
+  message: Schema.String,
+}) {}
 
 function failureMessage(result: {
   readonly stdout: string;
@@ -201,7 +198,7 @@ export const addMcpServer = Effect.fn("addMcpServer")(function* (
 
   const invalid = assertNotFlagLike(input);
   if (invalid !== null) {
-    return yield* Effect.fail(new McpCliError(invalid));
+    return yield* new McpCliError({ message: invalid });
   }
 
   const result = yield* runner.run({
@@ -213,7 +210,7 @@ export const addMcpServer = Effect.fn("addMcpServer")(function* (
   });
 
   if (result.timedOut || (result.code !== null && result.code !== 0)) {
-    return yield* Effect.fail(new McpCliError(failureMessage(result)));
+    return yield* new McpCliError({ message: failureMessage(result) });
   }
 });
 
@@ -226,7 +223,7 @@ export const removeMcpServer = Effect.fn("removeMcpServer")(function* (
   // Same flag-smuggling hazard as `add`: a server named `--scope` would
   // otherwise be parsed as a flag rather than as the name to remove.
   if (input.name.startsWith("-")) {
-    return yield* Effect.fail(new McpCliError("Server name cannot start with '-'."));
+    return yield* new McpCliError({ message: "Server name cannot start with '-'." });
   }
 
   const args = ["mcp", "remove"];
@@ -244,6 +241,6 @@ export const removeMcpServer = Effect.fn("removeMcpServer")(function* (
   });
 
   if (result.timedOut || (result.code !== null && result.code !== 0)) {
-    return yield* Effect.fail(new McpCliError(failureMessage(result)));
+    return yield* new McpCliError({ message: failureMessage(result) });
   }
 });

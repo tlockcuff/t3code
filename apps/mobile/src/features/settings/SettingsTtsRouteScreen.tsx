@@ -1,8 +1,7 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
-import { useNavigation } from "@react-navigation/native";
 import { useEffect, useMemo, useState } from "react";
-import { Platform, Pressable, ScrollView, View } from "react-native";
+import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   DEFAULT_TTS_RATE,
@@ -12,10 +11,8 @@ import {
 } from "@t3tools/contracts/settings";
 import { snapTtsRate } from "@t3tools/shared/speech";
 
-import { AndroidScreenHeader } from "../../components/ui/AndroidScreenHeader";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
-import { NativeStackScreenOptions } from "../../native/StackHeader";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { listTtsVoices, previewTts, subscribeTtsVoices } from "../../lib/ttsPlayback";
 import { mobilePreferencesAtom, updateMobilePreferencesAtom } from "../../state/preferences";
@@ -23,7 +20,6 @@ import { SliderRow } from "../../components/ui/SliderRow";
 import { SettingsSection } from "./components/SettingsSection";
 
 export function SettingsTtsRouteScreen() {
-  const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const icon = useUniwindTheme()["--color-icon"];
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
@@ -52,12 +48,6 @@ export function SettingsTtsRouteScreen() {
 
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
-      {Platform.OS === "android" ? (
-        <>
-          <NativeStackScreenOptions options={{ headerShown: false }} />
-          <AndroidScreenHeader title="Read aloud" onBack={() => navigation.goBack()} />
-        </>
-      ) : null}
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
