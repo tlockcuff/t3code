@@ -105,7 +105,7 @@ export function NotificationsSettingsSection({
             settings.notificationSound !== DEFAULT_UNIFIED_SETTINGS.notificationSound ||
             settings.notificationVolume !== DEFAULT_UNIFIED_SETTINGS.notificationVolume ? (
               <SettingResetButton
-                label="notification sound"
+                ariaLabel="Reset notification sound to default"
                 onClick={() =>
                   updateSettings({
                     notificationSound: DEFAULT_UNIFIED_SETTINGS.notificationSound,

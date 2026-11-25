@@ -16,7 +16,7 @@ import { snapTtsRate } from "@t3tools/shared/speech";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
-import { searchableSetting } from "./settingsSearch";
+import { useSearchableSetting } from "./settingsSearch";
 import { isTtsSupported, listTtsVoices, previewTts, usesKokoroEngine } from "~/lib/ttsPlayback";
 
 function ttsRateSliderStyle(rate: number): CSSProperties {
@@ -34,6 +34,7 @@ export function TtsSettingsSection({
   settings: UnifiedSettings;
   updateSettings: (patch: Partial<UnifiedSettings>) => void;
 }) {
+  const searchableSetting = useSearchableSetting();
   const supported = isTtsSupported();
   const kokoro = usesKokoroEngine();
   // Kokoro ships a fixed voice list; the OS fallback exposes whatever the
@@ -77,7 +78,7 @@ export function TtsSettingsSection({
         resetAction={
           canReset ? (
             <SettingResetButton
-              label="read aloud"
+              ariaLabel="Reset read aloud to default"
               onClick={() =>
                 updateSettings({
                   ttsVoiceUri: DEFAULT_UNIFIED_SETTINGS.ttsVoiceUri,

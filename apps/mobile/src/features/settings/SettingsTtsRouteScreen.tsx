@@ -1,4 +1,4 @@
-import { useAtomSet, useAtomValue } from "@effect/atom-react";
+import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
 import { useEffect, useMemo, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
@@ -15,7 +15,8 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { listTtsVoices, previewTts, subscribeTtsVoices } from "../../lib/ttsPlayback";
-import { mobilePreferencesAtom, updateMobilePreferencesAtom } from "../../state/preferences";
+import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { SliderRow } from "../../components/ui/SliderRow";
 import { SettingsSection } from "./components/SettingsSection";
 
@@ -23,7 +24,7 @@ export function SettingsTtsRouteScreen() {
   const insets = useSafeAreaInsets();
   const icon = useUniwindTheme()["--color-icon"];
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
-  const savePreferences = useAtomSet(updateMobilePreferencesAtom);
+  const savePreferences = useAtomCommand(saveMobilePreferences);
   const [voices, setVoices] = useState(() => listTtsVoices());
 
   useEffect(() => subscribeTtsVoices(() => setVoices(listTtsVoices())), []);
@@ -68,7 +69,7 @@ export function SettingsTtsRouteScreen() {
             value={ttsRate}
             minimumIcon="minus"
             maximumIcon="plus"
-            onChange={(value) => savePreferences({ ttsRate: snapTtsRate(value) })}
+            onChange={(value) => void savePreferences({ ttsRate: snapTtsRate(value) })}
           />
         </SettingsSection>
 
@@ -82,7 +83,7 @@ export function SettingsTtsRouteScreen() {
                 accessibilityState={{ selected }}
                 className="flex-row items-center gap-3 px-4 py-3"
                 onPress={() => {
-                  savePreferences({ ttsVoiceUri: voice.uri });
+                  void savePreferences({ ttsVoiceUri: voice.uri });
                   previewTts({ voiceUri: voice.uri, rate: ttsRate });
                 }}
               >

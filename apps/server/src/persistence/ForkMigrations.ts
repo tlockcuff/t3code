@@ -26,7 +26,27 @@ export const forkMigrationEntries = [
 
 const run = Migrator.make({});
 
-export const runForkMigrations = () =>
+const latestForkMigrationId = Math.max(...forkMigrationEntries.map(([id]) => id));
+
+// Checked without a transaction so a current database never takes the write lock.
+const hasPendingForkMigrations = Effect.fn("hasPendingForkMigrations")(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const tables = yield* sql`
+    SELECT name FROM sqlite_master WHERE type = 'table' AND name = ${FORK_MIGRATIONS_TABLE}
+  `;
+  if (tables.length === 0) return true;
+  const [row] = yield* sql<{ readonly latestId: number | null }>`
+    SELECT MAX(migration_id) AS latestId FROM fork_sql_migrations
+  `;
+  return (row?.latestId ?? 0) < latestForkMigrationId;
+});
+
+export const runForkMigrations = Effect.fn("runForkMigrations")(function* () {
+  if (!(yield* hasPendingForkMigrations())) return [];
+  return yield* runForkMigrationsNow();
+});
+
+const runForkMigrationsNow = () =>
   run({
     table: FORK_MIGRATIONS_TABLE,
     loader: Migrator.fromRecord(
@@ -71,6 +91,18 @@ export const reconcileForkMigrationLedger = Effect.fn("reconcileForkMigrationLed
   lastSharedId: number,
 ) {
   const sql = yield* SqlClient.SqlClient;
+  // Read first: the transaction takes the write lock, and read-only rechecks must not need it.
+  const legacyRows = yield* sql<{ readonly count: number }>`
+    SELECT COUNT(*) AS count FROM sqlite_master
+    WHERE type = 'table' AND name = 'effect_sql_migrations'
+  `.pipe(
+    Effect.flatMap(([row]) =>
+      (row?.count ?? 0) === 0
+        ? Effect.succeed([])
+        : sql<{ readonly name: string }>`SELECT name FROM effect_sql_migrations`,
+    ),
+  );
+  if (!legacyRows.some((row) => LEGACY_FORK_MIGRATION_NAMES.has(row.name))) return false;
   return yield* sql.withTransaction(
     Effect.gen(function* () {
       const tables = yield* sql`
