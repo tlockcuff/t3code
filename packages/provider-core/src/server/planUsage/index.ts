@@ -6,6 +6,5 @@ export {
   withUsageCache,
 } from "./usageCache.ts";
 export { fetchClaudeUsage } from "./claudeUsage.ts";
-export { fetchGrokUsage, readGrokAuthSession } from "./grokUsage.ts";
 export { fetchCursorUsage, readCursorAuthSession } from "./cursorUsage.ts";
 export { mapCodexRateLimitsToUsage } from "./codexUsage.ts";
