@@ -16,15 +16,14 @@ import {
   paceOf,
   paceRemainingPercent,
   remainingPercent,
+  usageLimitDisplayPercent,
   type ResetCreditChoice,
 } from "@t3tools/shared/usageLimits";
 import { GaugeIcon, TrendingDownIcon, TrendingUpIcon } from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { Fragment, useLayoutEffect, useState } from "react";
 
-import { formatUsageDisplayLabel } from "@t3tools/client-runtime/state/provider-usage";
-
-import { usePrimarySettings } from "../../hooks/useSettings";
+import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
 import { observeResize } from "../../lib/observeResize";
 import { environmentPresentations } from "../../state/presentation";
 import { useEnvironmentScope, readEnvironmentScope } from "../../state/session";
@@ -132,26 +131,35 @@ function WindowBar({
   readonly now: number;
 }) {
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
-  const displayMode = usePrimarySettings((settings) => settings.sidebarUsageDisplayMode ?? "used");
   const gt = useGT();
   const m = useMessages();
+  const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const remaining = remainingPercent(window);
-  const quotaLabel = formatUsageDisplayLabel(100 - remaining, displayMode);
+  const displayed = usageLimitDisplayPercent(remaining, showUsed);
   const timeLeft = paceRemainingPercent(window, now);
-  const [barRef, paceMark] = usePaceMark(timeLeft);
+  const [barRef, paceMark] = usePaceMark(
+    timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed),
+  );
   const resetsIn = formatResetsIn(window, now, m);
   const resetsAt = window.resetsAt
     ? formatUpcomingTimestamp(window.resetsAt, timestampFormat, now, undefined, m)
     : null;
   const label = window.label;
-  const summary =
-    timeLeft === null
+  const summary = showUsed
+    ? timeLeft === null
       ? resetsIn
-        ? gt`${{ label }}: ${{ quotaLabel }}, ${{ resetsIn }}`
-        : gt`${{ label }}: ${{ quotaLabel }}`
+        ? gt`${{ label }}: ${{ used: displayed }}% used, ${{ resetsIn }}`
+        : gt`${{ label }}: ${{ used: displayed }}% used`
       : resetsIn
-        ? gt`${{ label }}: ${{ quotaLabel }}, ${{ timeLeft }}% of the window left, ${{ resetsIn }}`
-        : gt`${{ label }}: ${{ quotaLabel }}, ${{ timeLeft }}% of the window left`;
+        ? gt`${{ label }}: ${{ used: displayed }}% used, ${{ timeLeft }}% of the window left, ${{ resetsIn }}`
+        : gt`${{ label }}: ${{ used: displayed }}% used, ${{ timeLeft }}% of the window left`
+    : timeLeft === null
+      ? resetsIn
+        ? gt`${{ label }}: ${{ remaining }}% left, ${{ resetsIn }}`
+        : gt`${{ label }}: ${{ remaining }}% left`
+      : resetsIn
+        ? gt`${{ label }}: ${{ remaining }}% left, ${{ timeLeft }}% of the window left, ${{ resetsIn }}`
+        : gt`${{ label }}: ${{ remaining }}% left, ${{ timeLeft }}% of the window left`;
 
   return (
     <SharedTooltipTrigger
@@ -168,9 +176,13 @@ function WindowBar({
         <>
           <div className="flex flex-col gap-0.5">
             <span className="text-foreground">
-              {timeLeft !== null
-                ? gt`${{ quotaLabel }} · ${{ timeLeft }}% of the window left`
-                : quotaLabel}
+              {showUsed
+                ? timeLeft !== null
+                  ? gt`${{ used: displayed }}% used · ${{ timeLeft }}% of the window left`
+                  : gt`${{ used: displayed }}% used`
+                : timeLeft !== null
+                  ? gt`${{ remaining }}% left · ${{ timeLeft }}% of the window left`
+                  : gt`${{ remaining }}% left`}
             </span>
             {timeLeft !== null ? (
               <span className="text-muted-foreground">
@@ -191,10 +203,10 @@ function WindowBar({
       {/* Clip both layers so the gap exposes even a translucent composer surface. */}
       <div className="absolute inset-0" style={paceMark?.gap}>
         <div className="absolute inset-x-0 inset-y-1.5 rounded-full bg-muted" />
-        {remaining > 0 ? (
+        {displayed > 0 ? (
           <div
             className="absolute inset-y-1.5 left-0 rounded-full"
-            style={{ width: `${remaining}%`, backgroundColor: color }}
+            style={{ width: `${displayed}%`, backgroundColor: color }}
           />
         ) : null}
       </div>
@@ -222,8 +234,9 @@ export function LimitWindows({
   readonly now: number;
   readonly compact?: boolean;
 }) {
+  const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const color = normalizeProviderAccentColor(accentColor) ?? barColor(driver);
-  const displayMode = usePrimarySettings((settings) => settings.sidebarUsageDisplayMode ?? "used");
+  const gt = useGT();
   const m = useMessages();
   return (
     <div
@@ -241,7 +254,9 @@ export function LimitWindows({
             <span className="flex min-w-0 items-center gap-2 text-xs">
               <span className="truncate text-muted-foreground">{window.label}</span>
               <span className="ms-auto shrink-0 font-medium text-foreground tabular-nums">
-                {formatUsageDisplayLabel(100 - remainingPercent(window), displayMode)}
+                {showUsed
+                  ? gt`${{ used: usageLimitDisplayPercent(remainingPercent(window), true) }}% used`
+                  : gt`${{ remaining: remainingPercent(window) }}% left`}
               </span>
             </span>
             <WindowBar color={color} window={window} now={now} />

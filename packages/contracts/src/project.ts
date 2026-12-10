@@ -8,6 +8,7 @@ import {
   ForwardCompatibleUnion,
   isUnknownUnionMember,
   IsoDateTime,
+  NonBlankString,
   NonNegativeInt,
   PositiveInt,
   ProjectId,
@@ -53,7 +54,7 @@ export const PROJECT_TRACKED_FOLDERS_MAX = 128;
  * something on the project's own environment. Git folders get their own history and review.
  */
 export const ProjectTrackedFolder = Schema.Struct({
-  path: TrimmedNonEmptyString,
+  path: NonBlankString,
   name: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
   /**
    * The server found this repository inside the project folder and keeps the entry in step with
@@ -121,7 +122,7 @@ const ProjectMonogramIcon = Schema.Struct({
   text: ProjectMonogramText,
   color: ProjectIconColor,
 });
-export const ProjectFaviconPath = TrimmedNonEmptyString.check(
+export const ProjectFaviconPath = NonBlankString.check(
   Schema.isMaxLength(1024),
   Schema.isPattern(/\.(?:avif|gif|icns|ico|jpe?g|png|svg|webp)$/i),
 );
@@ -182,7 +183,7 @@ export const Project = Schema.Struct({
   title: TrimmedNonEmptyString,
   workspaceRoot: TrimmedNonEmptyString,
   repositoryIdentity: Schema.optional(Schema.NullOr(RepositoryIdentity)),
-  faviconPath: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+  faviconPath: Schema.optional(Schema.NullOr(NonBlankString)),
   projectIcon: Schema.optional(Schema.NullOr(ReceivedProjectIcon)),
   // Fork: user-assigned Space label grouping projects (e.g. "work"). Null/absent = unassigned.
   space: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
@@ -225,7 +226,7 @@ export const ProjectUpdatePayload = Schema.Struct({
   projectIcon: Schema.optional(Schema.NullOr(ProjectIconOverride)),
   // Fork: user-assigned Space label grouping projects (e.g. "work"). Null/absent = unassigned.
   space: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
-  faviconPath: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+  faviconPath: Schema.optional(Schema.NullOr(NonBlankString)),
   defaultThreadEnvMode: Schema.optional(Schema.NullOr(ThreadEnvMode)),
   scripts: Schema.optional(Schema.Array(ProjectScript)),
   trackedFolders: Schema.optional(
@@ -256,7 +257,7 @@ export const ProjectMutation = Schema.Union([
     ...ProjectUpdatePayload.fields,
     // Applied to the list as the server has it, so two clients' edits do not undo each other.
     trackFolders: Schema.optional(ProjectAddedFolders),
-    untrackFolders: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+    untrackFolders: Schema.optional(Schema.Array(NonBlankString)),
   }),
   Schema.Struct({
     type: Schema.Literal("project.delete"),
