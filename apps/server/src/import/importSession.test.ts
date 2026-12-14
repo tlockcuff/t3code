@@ -4,6 +4,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
 import {
   OrchestrationV2DomainEvent,
@@ -84,6 +85,7 @@ it.effect("imports a Claude session as a resumable V2 thread", () => {
         IdAllocator.layer,
       ),
     ),
+    Layer.provideMerge(NodeCrypto.layer),
   );
 
   return Effect.gen(function* () {
